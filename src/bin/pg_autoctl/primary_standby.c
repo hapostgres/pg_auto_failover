@@ -79,12 +79,12 @@ static void local_postgres_update_pg_failures_tracking(LocalPostgresServer *post
 	DEFAULT_GUC_SETTINGS_FOR_PG_AUTO_FAILOVER, \
 	{ "wal_keep_size", "'8 GB'" }
 
-GUC postgres_default_settings_pre_13[] = {
+static GUC postgres_default_settings_pre_13[] = {
 	DEFAULT_GUC_SETTINGS_FOR_PG_AUTO_FAILOVER_PRE_13,
 	{ NULL, NULL }
 };
 
-GUC postgres_default_settings_13[] = {
+static GUC postgres_default_settings_13[] = {
 	DEFAULT_GUC_SETTINGS_FOR_PG_AUTO_FAILOVER_13,
 	{ NULL, NULL }
 };
@@ -99,13 +99,13 @@ GUC postgres_default_settings_13[] = {
  * so it's safe to enable unconditionally on every 17+ node rather than
  * behind a separate opt-in setting.
  */
-GUC postgres_default_settings_17[] = {
+static GUC postgres_default_settings_17[] = {
 	DEFAULT_GUC_SETTINGS_FOR_PG_AUTO_FAILOVER_13,
 	{ "sync_replication_slots", "on" },
 	{ NULL, NULL }
 };
 
-GUC citus_default_settings_pre_13[] = {
+static GUC citus_default_settings_pre_13[] = {
 	DEFAULT_GUC_SETTINGS_FOR_PG_AUTO_FAILOVER_PRE_13,
 	{ "shared_preload_libraries", "'citus,pg_stat_statements'" },
 	{ "wal_level", "logical" },
@@ -116,7 +116,7 @@ GUC citus_default_settings_pre_13[] = {
 	{ NULL, NULL }
 };
 
-GUC citus_default_settings_13[] = {
+static GUC citus_default_settings_13[] = {
 	DEFAULT_GUC_SETTINGS_FOR_PG_AUTO_FAILOVER_13,
 	{ "shared_preload_libraries", "'citus,pg_stat_statements'" },
 	{ "wal_level", "logical" },
@@ -127,7 +127,7 @@ GUC citus_default_settings_13[] = {
 	{ NULL, NULL }
 };
 
-GUC citus_default_settings_17[] = {
+static GUC citus_default_settings_17[] = {
 	DEFAULT_GUC_SETTINGS_FOR_PG_AUTO_FAILOVER_13,
 	{ "shared_preload_libraries", "'citus,pg_stat_statements'" },
 	{ "wal_level", "logical" },

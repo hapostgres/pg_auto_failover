@@ -568,7 +568,8 @@ lookup_ini_option(IniOption *optionList, const char *section, const char *name)
 IniOption *
 lookup_ini_path_value(IniOption *optionList, const char *path)
 {
-	char *section_name, *option_name, *ptr;
+	char *section_name, *option_name;
+	const char *ptr;
 
 	/*
 	 * Split path into section/option.
