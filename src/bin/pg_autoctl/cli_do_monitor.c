@@ -37,6 +37,7 @@
 #include "pgsetup.h"
 #include "pgsql.h"
 #include "state.h"
+#include "cli_do_root.h"
 
 static void cli_do_monitor_get_primary_node(int argc, char **argv);
 static void cli_do_monitor_get_other_nodes(int argc, char **argv);
