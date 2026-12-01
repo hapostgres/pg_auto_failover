@@ -19,6 +19,33 @@
 #include "string_utils.h"
 
 /*
+ * parse_ini_bool converts a string to a bool using PostgreSQL's accepted
+ * boolean literals: true/false, yes/no, on/off, 1/0 (case-insensitive).
+ * Returns false if the value is not recognised.
+ */
+static bool
+parse_ini_bool(const char *s, bool *result)
+{
+	if (s == NULL)
+		return false;
+
+	if (strcasecmp(s, "true")  == 0 || strcasecmp(s, "yes") == 0 ||
+		strcasecmp(s, "on")    == 0 || strcmp(s, "1") == 0)
+	{
+		*result = true;
+		return true;
+	}
+	if (strcasecmp(s, "false") == 0 || strcasecmp(s, "no")  == 0 ||
+		strcasecmp(s, "off")   == 0 || strcmp(s, "0") == 0)
+	{
+		*result = false;
+		return true;
+	}
+	return false;
+}
+
+
+/*
  * Load a configuration file in the INI format.
  */
 bool
@@ -108,6 +135,12 @@ parse_ini_buffer(const char *filename,
 						break;
 					}
 
+					case INI_BOOL_T:
+					{
+						*(option->boolValue) = (option->intDefault != 0);
+						break;
+					}
+
 					case INI_STRING_T:
 					case INI_STRBUF_T:
 					{
@@ -183,6 +216,17 @@ ini_validate_options(IniOption *optionList)
 							  optionName);
 					return false;
 				}
+				break;
+			}
+
+			case INI_BOOL_T:
+			{
+				/*
+				 * Bools have no sentinel (false is a valid value), so we
+				 * always apply the default when intDefault is set (0 or 1).
+				 * Required bool options without a default would need special
+				 * handling; in practice all bool options have a default.
+				 */
 				break;
 			}
 
@@ -298,6 +342,24 @@ ini_set_option_value(IniOption *option, const char *value)
 			break;
 		}
 
+		case INI_BOOL_T:
+		{
+			if (value)
+			{
+				bool bv;
+
+				if (!parse_ini_bool(value, &bv))
+				{
+					log_error("Failed to parse %s.%s's value \"%s\" as a boolean "
+							  "(accepted: true/false, yes/no, on/off, 1/0)",
+							  option->section, option->name, value);
+					return false;
+				}
+				*(option->boolValue) = bv;
+			}
+			break;
+		}
+
 		default:
 		{
 			/* developer error, should never happen */
@@ -338,6 +400,12 @@ ini_option_to_string(IniOption *option, char *dest, size_t size)
 		case INI_INT_T:
 		{
 			sformat(dest, size, "%d", *(option->intValue));
+			return true;
+		}
+
+		case INI_BOOL_T:
+		{
+			strlcpy(dest, *(option->boolValue) ? "true" : "false", size);
 			return true;
 		}
 
@@ -424,6 +492,14 @@ write_ini_to_stream(FILE *stream, IniOption *optionList)
 							  option->section, option->name);
 					return false;
 				}
+				break;
+			}
+
+			case INI_BOOL_T:
+			{
+				fformat(stream, "%s = %s\n",
+						option->name,
+						*(option->boolValue) ? "true" : "false");
 				break;
 			}
 
@@ -520,6 +596,14 @@ ini_to_json(JSON_Object *jsRoot, IniOption *optionList)
 							  option->section, option->name);
 					return false;
 				}
+				break;
+			}
+
+			case INI_BOOL_T:
+			{
+				json_object_set_boolean(currentSectionJsObj,
+										option->name,
+										*(option->boolValue) ? 1 : 0);
 				break;
 			}
 
@@ -658,6 +742,16 @@ ini_merge(IniOption *dstOptionList, IniOption *overrideOptionList)
 							(char *) option->strBufValue,
 							dstOption->strBufferSize);
 				}
+				break;
+			}
+
+			case INI_BOOL_T:
+			{
+				/*
+				 * Unlike INI_INT_T there is no -1 sentinel; we always
+				 * copy the value from the override list.
+				 */
+				*(dstOption->boolValue) = *(option->boolValue);
 				break;
 			}
 

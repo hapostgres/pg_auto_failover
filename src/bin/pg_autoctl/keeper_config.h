@@ -73,8 +73,8 @@ typedef struct KeeperConfig
 	int citus_coordinator_wait_max_retries;
 	int listen_notifications_timeout;
 
-	/* run ANALYZE after a standby is promoted (1 = enabled, 0 = disabled) */
-	int analyze_after_promotion;
+	/* run ANALYZE after a standby is promoted */
+	bool analyze_after_promotion;
 
 	/* allow data loss during a perform failover operation */
 	bool allowDataLoss;

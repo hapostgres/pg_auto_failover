@@ -214,10 +214,10 @@
 							PG_AUTOCTL_LISTEN_NOTIFICATIONS_TIMEOUT)
 
 #define OPTION_AUTOCTL_ANALYZE_AFTER_PROMOTION(config) \
-	make_int_option_default("pg_autoctl", "analyze_after_promotion", \
-							NULL, false, \
-							&(config->analyze_after_promotion), \
-							1)
+	make_bool_option_default("pg_autoctl", "analyze_after_promotion", \
+							 NULL, false, \
+							 &(config->analyze_after_promotion), \
+							 1)
 
 #define OPTION_CITUS_ROLE(config) \
 	make_strbuf_option_default("citus", "role", NULL, false, NAMEDATALEN, \
