@@ -174,6 +174,7 @@ An example configuration file looks like the following::
   group = 0
   hostname = node1.db
   nodekind = standalone
+  analyze_after_promotion = 1
 
   [postgresql]
   pgdata = /data/pgsql/
@@ -222,6 +223,29 @@ to the monitor, and should not be changed afterwards. Use at your own risk.
 Node `hostname` used by all the other nodes in the cluster to contact this
 node. In particular, if this node is a primary then its standby uses that
 address to setup streaming replication.
+
+**pg_autoctl.analyze_after_promotion**
+
+When set to ``1`` (the default), the keeper runs ``vacuumdb --all
+--analyze-only`` in the background immediately after a standby is promoted
+to primary.  PostgreSQL's cumulative statistics (``pg_stat_*`` counters
+that autovacuum relies on to decide when to act) are not replicated via
+WAL, so autovacuum baselines are reset after every promotion.  Running
+ANALYZE restores meaningful baselines immediately.
+
+Set to ``0`` to disable the background job — useful when the database is
+very large and the operator prefers to schedule ANALYZE manually, or when
+the promotion path itself is already resource-constrained.
+
+The vacuumdb output is written to
+``PGDATA/pg_analyze_after_promotion_tliN.log`` (N = new timeline ID).
+The keeper emits one ``INFO`` line when the job starts (pid and log path)
+and one ``INFO`` or ``WARN`` line when it completes (elapsed time or exit
+code).
+
+To disable at runtime without restarting the keeper::
+
+  pg_autoctl config set pg_autoctl.analyze_after_promotion 0
 
 **replication.slot**
 
