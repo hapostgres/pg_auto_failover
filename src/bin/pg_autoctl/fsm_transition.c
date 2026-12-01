@@ -558,7 +558,10 @@ fsm_promote_standby_to_primary(Keeper *keeper)
 	 * background to refresh them.  Non-fatal: a failure here does not roll
 	 * back the promotion.
 	 */
-	(void) primary_start_analyze_after_promotion(postgres);
+	if (keeper->config.analyze_after_promotion)
+	{
+		(void) primary_start_analyze_after_promotion(postgres);
+	}
 
 	return true;
 }
@@ -1381,7 +1384,10 @@ fsm_promote_standby(Keeper *keeper)
 	 * background to refresh them.  Non-fatal: a failure here does not roll
 	 * back the promotion.
 	 */
-	(void) primary_start_analyze_after_promotion(postgres);
+	if (keeper->config.analyze_after_promotion)
+	{
+		(void) primary_start_analyze_after_promotion(postgres);
+	}
 
 	return true;
 }

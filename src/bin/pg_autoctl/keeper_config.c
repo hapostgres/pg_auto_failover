@@ -213,6 +213,12 @@
 							&(config->listen_notifications_timeout), \
 							PG_AUTOCTL_LISTEN_NOTIFICATIONS_TIMEOUT)
 
+#define OPTION_AUTOCTL_ANALYZE_AFTER_PROMOTION(config) \
+	make_int_option_default("pg_autoctl", "analyze_after_promotion", \
+							NULL, false, \
+							&(config->analyze_after_promotion), \
+							1)
+
 #define OPTION_CITUS_ROLE(config) \
 	make_strbuf_option_default("citus", "role", NULL, false, NAMEDATALEN, \
 							   config->citusRoleStr, DEFAULT_CITUS_ROLE)
@@ -258,6 +264,7 @@
 		OPTION_TIMEOUT_POSTGRESQL_RESTART_FAILURE_TIMEOUT(config), \
 		OPTION_TIMEOUT_POSTGRESQL_RESTART_FAILURE_MAX_RETRIES(config), \
 		OPTION_TIMEOUT_LISTEN_NOTIFICATIONS(config), \
+		OPTION_AUTOCTL_ANALYZE_AFTER_PROMOTION(config), \
  \
 		OPTION_TIMEOUT_CITUS_MASTER_UPDATE_NODE_LOCK_COOLDOWN(config), \
 		OPTION_TIMEOUT_CITUS_COORDINATOR_WAIT_MAX_RETRIES(config), \
