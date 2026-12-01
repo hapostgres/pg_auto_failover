@@ -82,6 +82,7 @@ typedef struct LocalPostgresServer
 	PostgresVersionInfo pgVersion;
 	pid_t analyzeAfterPromotionPid;
 	uint64_t analyzeAfterPromotionStartTime;
+	char analyzeAfterPromotionLogPath[MAXPGPATH];
 } LocalPostgresServer;
 
 

@@ -2652,7 +2652,9 @@ standby_check_timeline_with_upstream(LocalPostgresServer *postgres)
 /*
  * primary_start_analyze_after_promotion forks a child that runs
  * "vacuumdb --all --analyze-only --verbose" in the background, redirecting
- * its output to PGDATA/pg_analyze_after_promotion.log.  The parent returns
+ * its output to PGDATA/pg_analyze_after_promotion_tliN.log where N is the
+ * current timeline ID.  One log file per promotion; they accumulate so that
+ * history is not lost when the node is promoted again.  The parent returns
  * immediately so promotion is never delayed.  Returns false only when fork(2)
  * itself fails; a failure to exec is handled in the child.
  */
@@ -2665,8 +2667,8 @@ primary_start_analyze_after_promotion(LocalPostgresServer *postgres)
 	pid_t pid;
 
 	path_in_same_directory(pgSetup->pg_ctl, "vacuumdb", vacuumdb_path);
-	sformat(logpath, sizeof(logpath), "%s/pg_analyze_after_promotion.log",
-			pgSetup->pgdata);
+	sformat(logpath, sizeof(logpath), "%s/pg_analyze_after_promotion_tli%u.log",
+			pgSetup->pgdata, pgSetup->control.timeline_id);
 
 	pid = fork();
 
@@ -2705,6 +2707,7 @@ primary_start_analyze_after_promotion(LocalPostgresServer *postgres)
 	/* parent */
 	postgres->analyzeAfterPromotionPid = pid;
 	postgres->analyzeAfterPromotionStartTime = (uint64_t) time(NULL);
+	strlcpy(postgres->analyzeAfterPromotionLogPath, logpath, MAXPGPATH);
 
 	log_info("Running ANALYZE on all databases after promotion "
 			 "(pid %d, log: %s)", pid, logpath);
@@ -2748,12 +2751,13 @@ primary_check_analyze_completion(LocalPostgresServer *postgres)
 		int exitCode = (result > 0 && WIFEXITED(status)) ? WEXITSTATUS(status) : -1;
 
 		log_warn("ANALYZE after promotion failed (exit %d) after %lus, "
-				 "see %s/pg_analyze_after_promotion.log",
+				 "see %s",
 				 exitCode,
 				 (unsigned long) elapsed,
-				 postgres->postgresSetup.pgdata);
+				 postgres->analyzeAfterPromotionLogPath);
 	}
 
 	postgres->analyzeAfterPromotionPid = 0;
 	postgres->analyzeAfterPromotionStartTime = 0;
+	postgres->analyzeAfterPromotionLogPath[0] = '\0';
 }
