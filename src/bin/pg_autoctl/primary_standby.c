@@ -2652,12 +2652,15 @@ standby_check_timeline_with_upstream(LocalPostgresServer *postgres)
 
 /*
  * primary_start_analyze_after_promotion forks a child that runs
- * "vacuumdb --all --analyze-only --verbose" in the background, redirecting
- * its output to PGDATA/pg_analyze_after_promotion_tliN.log where N is the
- * current timeline ID.  One log file per promotion; they accumulate so that
- * history is not lost when the node is promoted again.  The parent returns
- * immediately so promotion is never delayed.  Returns false only when fork(2)
- * itself fails; a failure to exec is handled in the child.
+ * "vacuumdb --all --analyze-only" in the background, redirecting its output
+ * to PGDATA/pg_analyze_after_promotion_tliN.log where N is the current
+ * timeline ID.  One log file per promotion; they accumulate so that history
+ * is not lost when the node is promoted again.  The parent returns immediately
+ * so promotion is never delayed.  Returns false only when fork(2) itself
+ * fails; a failure to exec is handled in the child.
+ *
+ * If a previous vacuumdb child from an earlier promotion is still running
+ * when this is called, it is killed before the new one is started.
  */
 bool
 primary_start_analyze_after_promotion(LocalPostgresServer *postgres)
@@ -2665,11 +2668,28 @@ primary_start_analyze_after_promotion(LocalPostgresServer *postgres)
 	PostgresSetup *pgSetup = &(postgres->postgresSetup);
 	char vacuumdb_path[MAXPGPATH];
 	char logpath[MAXPGPATH];
+	char portStr[32];
 	pid_t pid;
+
+	/* kill any previous vacuumdb child that is still in flight */
+	if (postgres->analyzeAfterPromotionPid != 0)
+	{
+		log_info("Sending SIGTERM to previous ANALYZE process (pid %d) "
+				 "before starting a new one",
+				 postgres->analyzeAfterPromotionPid);
+		(void) kill(postgres->analyzeAfterPromotionPid, SIGTERM);
+
+		/* reap it so it doesn't become a zombie */
+		(void) waitpid(postgres->analyzeAfterPromotionPid, NULL, 0);
+
+		postgres->analyzeAfterPromotionPid = 0;
+		postgres->analyzeAfterPromotionLogPath[0] = '\0';
+	}
 
 	path_in_same_directory(pgSetup->pg_ctl, "vacuumdb", vacuumdb_path);
 	sformat(logpath, sizeof(logpath), "%s/pg_analyze_after_promotion_tli%u.log",
 			pgSetup->pgdata, pgSetup->control.timeline_id);
+	sformat(portStr, sizeof(portStr), "%d", pgSetup->pgport);
 
 	pid = fork();
 
@@ -2698,7 +2718,10 @@ primary_start_analyze_after_promotion(LocalPostgresServer *postgres)
 		close(logfd);
 
 		execl(vacuumdb_path, "vacuumdb",
-			  "--all", "--analyze-only", "--verbose",
+			  "--all", "--analyze-only",
+			  "--host", pgSetup->pghost,
+			  "--port", portStr,
+			  "--username", pgSetup->username,
 			  NULL);
 
 		/* execl only returns on failure */

@@ -554,7 +554,7 @@ fsm_promote_standby_to_primary(Keeper *keeper)
 
 	/*
 	 * Cumulative statistics (pg_stat_* counters) are not replicated via WAL,
-	 * so autovacuum baselines are zero after promotion.  Run ANALYZE in the
+	 * so autovacuum baselines are reset after promotion.  Run ANALYZE in the
 	 * background to refresh them.  Non-fatal: a failure here does not roll
 	 * back the promotion.
 	 */
@@ -1374,6 +1374,14 @@ fsm_promote_standby(Keeper *keeper)
 				  "see above for details");
 		return false;
 	}
+
+	/*
+	 * Cumulative statistics (pg_stat_* counters) are not replicated via WAL,
+	 * so autovacuum baselines are reset after promotion.  Run ANALYZE in the
+	 * background to refresh them.  Non-fatal: a failure here does not roll
+	 * back the promotion.
+	 */
+	(void) primary_start_analyze_after_promotion(postgres);
 
 	return true;
 }
