@@ -24,6 +24,7 @@
 #include "primary_standby.h"
 #include "signals.h"
 #include "state.h"
+#include "string_utils.h"
 #include "system_utils.h"
 #include "timeline_history.h"
 
@@ -2738,22 +2739,25 @@ primary_check_analyze_completion(LocalPostgresServer *postgres)
 		return;
 	}
 
-	uint64_t elapsed =
-		(uint64_t) time(NULL) - postgres->analyzeAfterPromotionStartTime;
+	double elapsed =
+		(double) (time(NULL) - (time_t) postgres->analyzeAfterPromotionStartTime);
+	char elapsedStr[9] = { 0 };
+
+	(void) IntervalToString(elapsed, elapsedStr, sizeof(elapsedStr));
 
 	if (result > 0 && WIFEXITED(status) && WEXITSTATUS(status) == 0)
 	{
-		log_info("ANALYZE completed on all databases after promotion in %lus",
-				 (unsigned long) elapsed);
+		log_info("ANALYZE completed on all databases after promotion in %s",
+				 elapsedStr);
 	}
 	else
 	{
 		int exitCode = (result > 0 && WIFEXITED(status)) ? WEXITSTATUS(status) : -1;
 
-		log_warn("ANALYZE after promotion failed (exit %d) after %lus, "
+		log_warn("ANALYZE after promotion failed (exit %d) after %s, "
 				 "see %s",
 				 exitCode,
-				 (unsigned long) elapsed,
+				 elapsedStr,
 				 postgres->analyzeAfterPromotionLogPath);
 	}
 
