@@ -109,6 +109,17 @@ becoming unhealthy (bad). In the latter case, during the transition from
 primary to wait_primary, the primary node's keeper disables synchronous
 replication on the node. It also cancels currently blocked queries.
 
+When a standby is promoted into the wait_primary state through a failover,
+the keeper runs ``vacuumdb --all --analyze-only`` in the background.
+PostgreSQL's cumulative statistics (the ``pg_stat_*`` counters that autovacuum
+and autoanalyze rely on to decide when to act) are not replicated via WAL, so
+they are zero on the newly-promoted primary.  Running ANALYZE restores
+meaningful baselines immediately, rather than waiting for enough new writes to
+accumulate on the new primary.  The vacuumdb output is written to
+``PGDATA/pg_analyze_after_promotion_tliN.log`` (where N is the new timeline
+ID), one log file per promotion.  The keeper logs a one-line summary at INFO
+level when the run completes.
+
 Join_primary
 ^^^^^^^^^^^^
 
