@@ -107,7 +107,7 @@ typedef struct IniOption
 	  NULL, -1, -1, NULL, NULL, NULL, value }
 
 #define make_bool_option_default(section, name, optName, \
-								  required, value, default) \
+								 required, value, default) \
 	{ INI_BOOL_T, section, name, optName, required, false, \
 	  NULL, default, -1, NULL, NULL, NULL, value }
 

@@ -27,16 +27,18 @@ static bool
 parse_ini_bool(const char *s, bool *result)
 {
 	if (s == NULL)
+	{
 		return false;
+	}
 
-	if (strcasecmp(s, "true")  == 0 || strcasecmp(s, "yes") == 0 ||
-		strcasecmp(s, "on")    == 0 || strcmp(s, "1") == 0)
+	if (strcasecmp(s, "true") == 0 || strcasecmp(s, "yes") == 0 ||
+		strcasecmp(s, "on") == 0 || strcmp(s, "1") == 0)
 	{
 		*result = true;
 		return true;
 	}
-	if (strcasecmp(s, "false") == 0 || strcasecmp(s, "no")  == 0 ||
-		strcasecmp(s, "off")   == 0 || strcmp(s, "0") == 0)
+	if (strcasecmp(s, "false") == 0 || strcasecmp(s, "no") == 0 ||
+		strcasecmp(s, "off") == 0 || strcmp(s, "0") == 0)
 	{
 		*result = false;
 		return true;
