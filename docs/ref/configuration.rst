@@ -174,7 +174,7 @@ An example configuration file looks like the following::
   group = 0
   hostname = node1.db
   nodekind = standalone
-  analyze_after_promotion = 1
+  analyze_after_promotion = true
 
   [postgresql]
   pgdata = /data/pgsql/
@@ -226,16 +226,26 @@ address to setup streaming replication.
 
 **pg_autoctl.analyze_after_promotion**
 
-When set to ``1`` (the default), the keeper runs ``vacuumdb --all
+When ``true`` (the default), the keeper runs ``vacuumdb --all
 --analyze-only`` in the background immediately after a standby is promoted
 to primary.  PostgreSQL's cumulative statistics (``pg_stat_*`` counters
 that autovacuum relies on to decide when to act) are not replicated via
 WAL, so autovacuum baselines are reset after every promotion.  Running
 ANALYZE restores meaningful baselines immediately.
 
-Set to ``0`` to disable the background job — useful when the database is
-very large and the operator prefers to schedule ANALYZE manually, or when
-the promotion path itself is already resource-constrained.
+Set to ``false`` to disable the background job — useful when the database
+is very large and the operator prefers to schedule ANALYZE manually, or
+when the promotion path itself is already resource-constrained.
+
+Accepted values follow PostgreSQL's boolean literal syntax
+(case-insensitive):
+
+===========  ===========
+``true``     ``false``
+``yes``      ``no``
+``on``       ``off``
+``1``        ``0``
+===========  ===========
 
 The vacuumdb output is written to
 ``PGDATA/pg_analyze_after_promotion_tliN.log`` (N = new timeline ID).
@@ -245,7 +255,7 @@ code).
 
 To disable at runtime without restarting the keeper::
 
-  pg_autoctl config set pg_autoctl.analyze_after_promotion 0
+  pg_autoctl config set pg_autoctl.analyze_after_promotion false
 
 **replication.slot**
 
