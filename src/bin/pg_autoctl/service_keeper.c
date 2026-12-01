@@ -879,6 +879,9 @@ keeper_node_active_loop(Keeper *keeper, pid_t start_pid)
 			}
 		}
 
+		/* reap background vacuumdb when it's done, cheap no-op otherwise */
+		(void) primary_check_analyze_completion(postgres);
+
 		if (keeperState->assigned_role != keeperState->current_role)
 		{
 			needStateChange = true;

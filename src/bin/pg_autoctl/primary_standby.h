@@ -80,6 +80,8 @@ typedef struct LocalPostgresServer
 	char synchronousStandbyNames[BUFSIZE];
 	char synchronizedStandbySlots[BUFSIZE];
 	PostgresVersionInfo pgVersion;
+	pid_t analyzeAfterPromotionPid;
+	uint64_t analyzeAfterPromotionStartTime;
 } LocalPostgresServer;
 
 
@@ -149,6 +151,9 @@ bool standby_fetch_missing_wal(LocalPostgresServer *postgres);
 bool standby_restart_with_current_replication_source(LocalPostgresServer *postgres);
 bool standby_cleanup_as_primary(LocalPostgresServer *postgres);
 bool standby_check_timeline_with_upstream(LocalPostgresServer *postgres);
+
+bool primary_start_analyze_after_promotion(LocalPostgresServer *postgres);
+void primary_check_analyze_completion(LocalPostgresServer *postgres);
 
 
 #endif /* LOCAL_POSTGRES_H */
