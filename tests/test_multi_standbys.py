@@ -129,6 +129,7 @@ def test_004_003_add_three_standbys():
 def test_005_number_sync_standbys():
     print()
 
+    assert node1.wait_until_state(target_state="primary")
     assert node1.get_number_sync_standbys() == 1
     node1.set_number_sync_standbys(-1)
     assert node1.get_number_sync_standbys() == 1
