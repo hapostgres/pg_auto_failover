@@ -1,0 +1,96 @@
+# Verify that the keeper runs vacuumdb --all --analyze-only in the background
+# after a standby is promoted to primary, and that the pg_autoctl.analyze_after_promotion
+# config option (bool, default true) suppresses the job when set to false.
+#
+# The log file PGDATA/pg_analyze_after_promotion_tliN.log is the primary
+# observable: it is created the moment the child process opens it (before
+# vacuumdb has a chance to write anything), so a non-empty file confirms the
+# job ran to at least partial completion.  The keeper's own INFO log line
+# ("Running ANALYZE on all databases after promotion") is also checked.
+#
+# Predecessor: tests/test_analyze_after_promotion.py
+
+cluster {
+    monitor
+    formation {
+        node1
+        node2
+    }
+}
+
+setup {
+    wait until primary, secondary  timeout 120s
+    promote node1
+}
+
+teardown {
+    compose down
+}
+
+#
+# test_001: after a failover the new primary (node2) must have created
+# a pg_analyze_after_promotion_tliN.log file in its PGDATA and the keeper
+# must have logged that it started the background ANALYZE job.
+#
+# perform failover promotes node2; node1 becomes the new secondary.
+#
+
+step test_001_failover_triggers_analyze {
+    perform failover
+    wait until node2 state is primary  timeout 120s
+    wait until node1 state is secondary  timeout 60s
+
+    # The log file is created the moment fork() succeeds; a 10-second sleep
+    # is generous even under valgrind / slow CI.
+    sleep 10s
+
+    exec node2  bash -c 'ls ${PGDATA}/pg_analyze_after_promotion_tli*.log'
+    exec node2  bash -c 'test -s ${PGDATA}/pg_analyze_after_promotion_tli*.log'
+
+    logs node2 contains "Running ANALYZE on all databases after promotion"
+}
+
+#
+# test_002: disable the toggle on node1 (the current secondary), fail back,
+# and verify that node1 (now the new primary) does NOT produce a log file.
+#
+# We also verify that the boolean config accepts "false" (not just 0).
+#
+
+step test_002_disable_toggle {
+    exec node1  pg_autoctl config set pg_autoctl.analyze_after_promotion false
+    exec node1  pg_autoctl config get pg_autoctl.analyze_after_promotion
+    expect { false }
+
+    # Remove any log file left from setup so the absence check is clean.
+    exec node1  bash -c 'rm -f ${PGDATA}/pg_analyze_after_promotion_tli*.log'
+
+    perform failover
+    wait until node1 state is primary  timeout 120s
+    wait until node2 state is secondary  timeout 60s
+
+    sleep 10s
+
+    # No log file must exist on node1 (the new primary) when the toggle is off.
+    exec-fails node1  bash -c 'ls ${PGDATA}/pg_analyze_after_promotion_tli*.log'
+}
+
+#
+# test_003: re-enable the toggle and confirm the next promotion creates the
+# log again.  Also exercises "on" as an accepted boolean literal.
+#
+
+step test_003_reenable_toggle {
+    exec node1  pg_autoctl config set pg_autoctl.analyze_after_promotion on
+    exec node1  pg_autoctl config get pg_autoctl.analyze_after_promotion
+    expect { true }
+
+    perform failover
+    wait until node2 state is primary  timeout 120s
+    wait until node1 state is secondary  timeout 60s
+
+    sleep 10s
+
+    exec node2  bash -c 'ls ${PGDATA}/pg_analyze_after_promotion_tli*.log'
+    exec node2  bash -c 'test -s ${PGDATA}/pg_analyze_after_promotion_tli*.log'
+}

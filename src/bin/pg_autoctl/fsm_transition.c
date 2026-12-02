@@ -552,6 +552,17 @@ fsm_promote_standby_to_primary(Keeper *keeper)
 		return false;
 	}
 
+	/*
+	 * Cumulative statistics (pg_stat_* counters) are not replicated via WAL,
+	 * so autovacuum baselines are reset after promotion.  Run ANALYZE in the
+	 * background to refresh them.  Non-fatal: a failure here does not roll
+	 * back the promotion.
+	 */
+	if (keeper->config.analyze_after_promotion)
+	{
+		(void) primary_start_analyze_after_promotion(postgres);
+	}
+
 	return true;
 }
 
@@ -1365,6 +1376,17 @@ fsm_promote_standby(Keeper *keeper)
 		log_error("Failed to disable synchronous replication after promotion, "
 				  "see above for details");
 		return false;
+	}
+
+	/*
+	 * Cumulative statistics (pg_stat_* counters) are not replicated via WAL,
+	 * so autovacuum baselines are reset after promotion.  Run ANALYZE in the
+	 * background to refresh them.  Non-fatal: a failure here does not roll
+	 * back the promotion.
+	 */
+	if (keeper->config.analyze_after_promotion)
+	{
+		(void) primary_start_analyze_after_promotion(postgres);
 	}
 
 	return true;
