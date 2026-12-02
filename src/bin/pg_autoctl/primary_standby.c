@@ -22,6 +22,7 @@
 #include "pghba.h"
 #include "pgsql.h"
 #include "primary_standby.h"
+#include "runprogram.h"
 #include "signals.h"
 #include "state.h"
 #include "string_utils.h"
@@ -2669,6 +2670,7 @@ primary_start_analyze_after_promotion(LocalPostgresServer *postgres)
 	char vacuumdb_path[MAXPGPATH];
 	char logpath[MAXPGPATH];
 	char portStr[32];
+	int logfd;
 	pid_t pid;
 
 	/* kill any previous vacuumdb child that is still in flight */
@@ -2691,44 +2693,67 @@ primary_start_analyze_after_promotion(LocalPostgresServer *postgres)
 			pgSetup->pgdata, pgSetup->control.timeline_id);
 	sformat(portStr, sizeof(portStr), "%d", pgSetup->pgport);
 
+	/*
+	 * Open the log file in the parent so that we can report the error here
+	 * rather than losing it inside the child.  The child inherits the fd
+	 * across fork() and execute_program() will dup2() it onto stdout/stderr
+	 * before exec(), so there is no need for the child to open it again.
+	 */
+	logfd = open(logpath, FOPEN_FLAGS_W, 0600);
+
+	if (logfd < 0)
+	{
+		log_error("Failed to open ANALYZE log file \"%s\": %m", logpath);
+		return false;
+	}
+
+	char *args[] = {
+		(char *) vacuumdb_path,
+		"--all", "--analyze-only",
+		"--host", pgSetup->pghost,
+		"--port", portStr,
+		"--username", pgSetup->username,
+		NULL
+	};
+
+	Program prog = { 0 };
+
+	initialize_program(&prog, args, false);
+	prog.capture = false;
+	prog.stdOutFd = logfd;
+	prog.stdErrFd = logfd;
+
+	/*
+	 * We need the child to run in the background (non-blocking), so we fork
+	 * here and call execute_program() in the child.  execute_program() does
+	 * the dup2(logfd, STDOUT/STDERR) and execv() dance for us.
+	 */
+	fflush(stdout);
+	fflush(stderr);
+
 	pid = fork();
 
 	if (pid < 0)
 	{
 		log_error("Failed to fork vacuumdb for ANALYZE after promotion: %m");
+		close(logfd);
+		free_program(&prog);
 		return false;
 	}
 
 	if (pid == 0)
 	{
-		/* child: redirect stdout+stderr to log file, then exec vacuumdb */
-		int logfd = open(logpath, FOPEN_FLAGS_W, 0600);
+		/* child: execute_program() dup2s logfd and execs vacuumdb */
+		execute_program(&prog);
 
-		if (logfd < 0)
-		{
-			/* can't log — just exit; parent will notice via waitpid */
-			_exit(EXIT_CODE_INTERNAL_ERROR);
-		}
-
-		if (dup2(logfd, STDOUT_FILENO) < 0 || dup2(logfd, STDERR_FILENO) < 0)
-		{
-			_exit(EXIT_CODE_INTERNAL_ERROR);
-		}
-
-		close(logfd);
-
-		execl(vacuumdb_path, "vacuumdb",
-			  "--all", "--analyze-only",
-			  "--host", pgSetup->pghost,
-			  "--port", portStr,
-			  "--username", pgSetup->username,
-			  NULL);
-
-		/* execl only returns on failure */
+		/* execute_program() only returns on failure */
 		_exit(EXIT_CODE_INTERNAL_ERROR);
 	}
 
-	/* parent */
+	/* parent: close our copy of the log fd (child has its own) */
+	close(logfd);
+	free_program(&prog);
+
 	postgres->analyzeAfterPromotionPid = pid;
 	postgres->analyzeAfterPromotionStartTime = (uint64_t) time(NULL);
 	strlcpy(postgres->analyzeAfterPromotionLogPath, logpath, MAXPGPATH);
