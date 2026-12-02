@@ -2710,6 +2710,8 @@ primary_start_analyze_after_promotion(LocalPostgresServer *postgres)
 	char *args[] = {
 		(char *) vacuumdb_path,
 		"--all", "--analyze-only",
+		"--verbose",
+		"--no-password",
 		"--host", pgSetup->pghost,
 		"--port", portStr,
 		"--username", pgSetup->username,
