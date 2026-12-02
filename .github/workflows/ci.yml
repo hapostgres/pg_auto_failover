@@ -497,4 +497,19 @@ jobs:
         # minutes gives real headroom while still leaving margin under the
         # job-level timeout once checkout/download/docker-load are counted.
         timeout-minutes: 18
-        run: make run-test-prebuilt
+        run: |
+          # Exit 129 (128+SIGHUP) means the Docker daemon on the runner
+          # received a SIGHUP (spot-instance host reconfiguration / dockerd
+          # reload) and forwarded it to the container via tini.  This is
+          # pure infra noise — the test made no forward progress before the
+          # signal arrived — so retry once.  Any other exit code is a real
+          # test failure and is not retried.
+          for attempt in 1 2; do
+            make run-test-prebuilt && break
+            status=$?
+            if [ $status -eq 129 ] && [ $attempt -eq 1 ]; then
+              echo "::warning::pytest received SIGHUP (exit 129, likely runner host reconfiguration), retrying"
+            else
+              exit $status
+            fi
+          done

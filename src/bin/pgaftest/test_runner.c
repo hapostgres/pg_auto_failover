@@ -688,56 +688,19 @@ runner_compose_up(TestRunner *r)
 	log_info("Starting compose stack (project: %s)", r->projectName);
 
 	/*
-	 * The host ports we hand to Docker (see pick_free_port() in
-	 * compose_gen.c) are only known to be free at the moment we probe them;
-	 * nothing keeps that port reserved between then and when "docker compose
-	 * up" actually asks the kernel to bind it. When pgaftest runs many specs
-	 * back-to-back, a just-freed port from the previous spec's teardown can
-	 * still be settling when the next spec's probe picks the very same
-	 * number, and "up" fails with "address already in use". That is a
-	 * transient host-level race, not a real failure of this spec, so retry
-	 * a bounded number of times with a freshly regenerated compose file
-	 * (new random ports) before giving up for good.
+	 * compose_gen now uses ephemeral host port "0:5432" for monitors, so
+	 * Docker assigns a free port at bind time — no TOCTOU race possible.
+	 * A single compose up attempt is sufficient; the old port-conflict retry
+	 * loop is no longer needed.
 	 */
-	int maxAttempts = 3;
 	int rc = -1;
 	char output[16384];
 
-	for (int attempt = 1; attempt <= maxAttempts; attempt++)
-	{
-		rc = run_cmd_capture_both(output, sizeof(output),
-								  "%s up --build -d", r->composeBase);
+	rc = run_cmd_capture_both(output, sizeof(output),
+							  "%s up --build -d", r->composeBase);
 
-		/* keep the compose output visible in the log either way */
-		fformat(stdout, "%s\n", output);
-
-		if (rc == 0)
-		{
-			break;
-		}
-
-		bool portConflict =
-			strstr(output, "address already in use") != NULL ||
-			strstr(output, "port is already allocated") != NULL;
-
-		if (!portConflict || attempt == maxAttempts)
-		{
-			break;
-		}
-
-		log_warn("docker compose up hit a host port conflict "
-				 "(attempt %d/%d), regenerating ports and retrying",
-				 attempt, maxAttempts);
-
-		(void) run_cmd("%s down --volumes --remove-orphans 2>&1",
-					   r->composeBase);
-
-		if (!runner_compose_generate(r))
-		{
-			log_error("Failed to regenerate compose file for retry");
-			return false;
-		}
-	}
+	/* keep the compose output visible in the log either way */
+	fformat(stdout, "%s\n", output);
 
 	if (rc != 0)
 	{
@@ -748,6 +711,60 @@ runner_compose_up(TestRunner *r)
 		return false;
 	}
 	r->composeUp = true;
+
+	/*
+	 * Resolve the actual host port Docker assigned to each monitor's port
+	 * "0:5432" mapping.  compose_gen now uses ephemeral port "0:5432" to let
+	 * the kernel pick a free port at bind time, eliminating the TOCTOU race
+	 * in the old pick_free_port() probe.  After compose up we query the
+	 * actual binding so the LISTEN/NOTIFY connection in runner_notify_connect()
+	 * can reach the monitor from the host.
+	 */
+	if (r->spec->cluster.withMonitor)
+	{
+		char portOut[64];
+		int portRc = run_cmd_capture_both(portOut, sizeof(portOut),
+										  "%s port monitor 5432",
+										  r->composeBase);
+		if (portRc != 0 || portOut[0] == '\0')
+		{
+			log_error("Could not resolve host port for monitor "
+					  "(docker compose port monitor 5432 failed): %s", portOut);
+			return false;
+		}
+		/* output is "0.0.0.0:NNNNN" or ":::NNNNN"; extract the port number */
+		const char *colon = strrchr(portOut, ':');
+		if (colon == NULL)
+		{
+			log_error("Unexpected output from 'docker compose port monitor 5432': %s",
+					  portOut);
+			return false;
+		}
+		r->spec->cluster.monitorHostPort = atoi(colon + 1);
+		log_info("Monitor host port resolved to %d",
+				 r->spec->cluster.monitorHostPort);
+	}
+
+	if (r->spec->cluster.secondMonitorName[0] &&
+		!r->spec->cluster.secondMonitorStopped)
+	{
+		char portOut[64];
+		int portRc = run_cmd_capture_both(portOut, sizeof(portOut),
+										  "%s port %s 5432",
+										  r->composeBase,
+										  r->spec->cluster.secondMonitorName);
+		if (portRc == 0 && portOut[0] != '\0')
+		{
+			const char *colon = strrchr(portOut, ':');
+			if (colon)
+			{
+				r->spec->cluster.secondMonitorHostPort = atoi(colon + 1);
+				log_info("Second monitor (%s) host port resolved to %d",
+						 r->spec->cluster.secondMonitorName,
+						 r->spec->cluster.secondMonitorHostPort);
+			}
+		}
+	}
 
 	/*
 	 * Stop services declared with "launch deferred" (e.g. a second monitor).
@@ -3453,6 +3470,37 @@ runner_exec_cmd(TestRunner *r, TestCmd *cmd, char *errBuf, int errLen)
 						"become running/healthy within %ds (exit %d)",
 						cmd->service, waitTimeoutSecs, rc);
 				return false;
+			}
+
+			/*
+			 * Resolve the host port for the second monitor when it starts
+			 * after being deferred.  compose_gen emits "0:5432" so Docker
+			 * picks the port at bind time; read it back now so LISTEN/NOTIFY
+			 * can reach it.
+			 */
+			{
+				TestCluster *cl = &r->spec->cluster;
+				if (cl->secondMonitorName[0] &&
+					strcmp(cmd->service, cl->secondMonitorName) == 0 &&
+					cl->secondMonitorHostPort == 0)
+				{
+					char portOut[64];
+					int portRc = run_cmd_capture_both(portOut, sizeof(portOut),
+													  "%s port %s 5432",
+													  r->composeBase,
+													  cl->secondMonitorName);
+					if (portRc == 0 && portOut[0] != '\0')
+					{
+						const char *colon = strrchr(portOut, ':');
+						if (colon)
+						{
+							cl->secondMonitorHostPort = atoi(colon + 1);
+							log_info("Second monitor (%s) host port resolved to %d",
+									 cl->secondMonitorName,
+									 cl->secondMonitorHostPort);
+						}
+					}
+				}
 			}
 
 			return true;
