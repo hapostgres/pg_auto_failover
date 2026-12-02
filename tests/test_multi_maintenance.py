@@ -308,6 +308,12 @@ def test_014_disable_maintenance():
 
     assert node3.wait_until_state(target_state="primary")
 
+    # Wait for standbys to reach secondary after leaving maintenance.  The
+    # monitor rejects set-number-sync-standbys while any standby is still in
+    # catchingup, so the cluster must fully settle before test_015 starts.
+    assert node1.wait_until_state(target_state="secondary")
+    assert node2.wait_until_state(target_state="secondary")
+
     # also let's see synchronous_standby_names here
     print("Monitor: %s" % node3.get_synchronous_standby_names())
     print(
@@ -317,6 +323,13 @@ def test_014_disable_maintenance():
 
 
 def test_015_set_number_sync_standby_to_one():
+    # Standbys must be in secondary (not catchingup) before the monitor will
+    # accept set-number-sync-standbys; test_014 guarantees this, but we
+    # re-assert here to make the precondition explicit and self-documenting.
+    assert node1.wait_until_state(target_state="secondary")
+    assert node2.wait_until_state(target_state="secondary")
+    assert node4.wait_until_state(target_state="secondary")
+
     node3.set_number_sync_standbys(1)
     eq_(node3.get_number_sync_standbys(), 1)
 
