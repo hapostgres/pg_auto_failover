@@ -741,7 +741,12 @@ runner_compose_up(TestRunner *r)
 					  portOut);
 			return false;
 		}
-		r->spec->cluster.monitorHostPort = atoi(colon + 1);
+		if (!stringToInt(colon + 1, &r->spec->cluster.monitorHostPort))
+		{
+			log_error("Could not parse port number from "
+					  "'docker compose port monitor 5432' output: %s", portOut);
+			return false;
+		}
 		log_info("Monitor host port resolved to %d",
 				 r->spec->cluster.monitorHostPort);
 	}
@@ -757,9 +762,10 @@ runner_compose_up(TestRunner *r)
 		if (portRc == 0 && portOut[0] != '\0')
 		{
 			const char *colon = strrchr(portOut, ':');
-			if (colon)
+			if (colon &&
+				stringToInt(colon + 1,
+							&r->spec->cluster.secondMonitorHostPort))
 			{
-				r->spec->cluster.secondMonitorHostPort = atoi(colon + 1);
 				log_info("Second monitor (%s) host port resolved to %d",
 						 r->spec->cluster.secondMonitorName,
 						 r->spec->cluster.secondMonitorHostPort);
@@ -3493,9 +3499,10 @@ runner_exec_cmd(TestRunner *r, TestCmd *cmd, char *errBuf, int errLen)
 					if (portRc == 0 && portOut[0] != '\0')
 					{
 						const char *colon = strrchr(portOut, ':');
-						if (colon)
+						if (colon &&
+							stringToInt(colon + 1,
+										&cl->secondMonitorHostPort))
 						{
-							cl->secondMonitorHostPort = atoi(colon + 1);
 							log_info("Second monitor (%s) host port resolved to %d",
 									 cl->secondMonitorName,
 									 cl->secondMonitorHostPort);
