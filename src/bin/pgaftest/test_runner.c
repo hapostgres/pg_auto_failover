@@ -732,6 +732,7 @@ runner_compose_up(TestRunner *r)
 					  "(docker compose port monitor 5432 failed): %s", portOut);
 			return false;
 		}
+
 		/* output is "0.0.0.0:NNNNN" or ":::NNNNN"; extract the port number */
 		const char *colon = strrchr(portOut, ':');
 		if (colon == NULL)

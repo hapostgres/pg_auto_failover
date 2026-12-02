@@ -693,9 +693,6 @@ compose_write_extra_hosts(FILE *f, const TestCluster *cluster,
  *
  * The per-node ini file is bind-mounted from the workdir.
  */
-
-
-
 bool
 compose_gen_write(TestCluster *cluster,
 				  const char *path,
@@ -827,6 +824,7 @@ compose_gen_write(TestCluster *cluster,
 					"      PG_AUTOCTL_EXTENSION_VERSION: \"%s\"\n",
 					cluster->extensionVersion);
 		}
+
 		/*
 		 * Use an ephemeral host port ("0:5432") so Docker picks a free port
 		 * at bind time rather than at compose-file generation time.  This
