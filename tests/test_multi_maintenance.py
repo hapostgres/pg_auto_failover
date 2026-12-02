@@ -367,9 +367,15 @@ def test_018_disable_maintenance():
 
 def test_019_set_priorities():
     # set priorities in a way that we know the candidate: node1
+    # Wait for primary to settle between each set_candidate_priority call;
+    # the monitor rejects the call when node3 is in apply_settings from a
+    # previous priority change.
     node1.set_candidate_priority(90)
+    assert node3.wait_until_state(target_state="primary")
     node2.set_candidate_priority(70)
+    assert node3.wait_until_state(target_state="primary")
     node3.set_candidate_priority(70)  # current primary
+    assert node3.wait_until_state(target_state="primary")
     node4.set_candidate_priority(70)
 
     # when we set candidate priority we go to apply_settings then primary
