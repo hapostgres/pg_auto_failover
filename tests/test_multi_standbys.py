@@ -129,6 +129,13 @@ def test_004_003_add_three_standbys():
 def test_005_number_sync_standbys():
     print()
 
+    # Wait for all nodes to fully settle: the monitor keeps node1's goal
+    # state at "apply_settings" until all secondaries acknowledge the new
+    # synchronous_standby_names; set_number_sync_standbys is rejected while
+    # the primary goal state is "apply_settings".
+    assert node2.wait_until_state(target_state="secondary")
+    assert node3.wait_until_state(target_state="secondary")
+    assert node4.wait_until_state(target_state="secondary")
     assert node1.wait_until_state(target_state="primary")
     assert node1.get_number_sync_standbys() == 1
     node1.set_number_sync_standbys(-1)
