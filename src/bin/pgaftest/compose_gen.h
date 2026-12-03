@@ -24,7 +24,8 @@ bool compose_gen_write_ssl_certs(const TestCluster *cluster,
  * Returns true on success.
  */
 
-/* cluster is non-const: monitorHostPort is filled in if zero.
+/* cluster is non-const: compose_gen writes "0:5432" for monitor ports; the
+ * actual host port is resolved by test_runner.c after compose up.
  * specFile is the absolute path to the .pgaf spec file; it is bind-mounted
  * into the pgaftest service at /spec.pgaf.  Pass NULL to omit the service.
  * specDir is the directory containing the spec (dirname(specFile)); it is

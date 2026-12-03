@@ -39,9 +39,6 @@
 #include <errno.h>
 #include <unistd.h>
 #include <sys/stat.h>
-#include <sys/socket.h>
-#include <netinet/in.h>
-
 #include "compose_gen.h"
 #include "pgsetup.h"
 #include "log.h"
@@ -696,88 +693,6 @@ compose_write_extra_hosts(FILE *f, const TestCluster *cluster,
  *
  * The per-node ini file is bind-mounted from the workdir.
  */
-
-/*
- * Pick a random free TCP port in the range [32768, 60999].
- * Tries up to 64 candidates; exits with a log_fatal if none found.
- *
- * Ports already handed out in this process are remembered in a static array
- * so that consecutive calls never return the same port even though the OS
- * releases the probe socket between calls.
- *
- * The RNG is seeded once per process, the first time this is called, using
- * sub-second (nanosecond) resolution combined with the pid. pgaftest runs
- * one spec per process, and specs in a schedule are launched back-to-back;
- * reseeding from time(NULL) (1s resolution) on every call, as this used to
- * do, means two processes started within the same second produce the same
- * first draw whenever their pids land close together, so consecutive specs
- * could pick the very same "random" port.
- */
-static int
-pick_free_port(void)
-{
-	static int reserved[64];
-	static int reserved_count = 0;
-	static bool seeded = false;
-
-	if (!seeded)
-	{
-		struct timespec ts;
-		clock_gettime(CLOCK_MONOTONIC, &ts);
-		srand((unsigned) ts.tv_nsec ^ (unsigned) getpid());
-		seeded = true;
-	}
-
-	for (int attempt = 0; attempt < 64; attempt++)
-	{
-		int port = 32768 + rand() % (60999 - 32768 + 1);
-
-		/* skip ports already given out this process */
-		bool already_used = false;
-		for (int i = 0; i < reserved_count; i++)
-		{
-			if (reserved[i] == port)
-			{
-				already_used = true;
-				break;
-			}
-		}
-		if (already_used)
-		{
-			continue;
-		}
-
-		int fd = socket(AF_INET, SOCK_STREAM, 0);
-		if (fd < 0)
-		{
-			continue;
-		}
-
-		int opt = 1;
-		setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
-
-		struct sockaddr_in addr = {
-			.sin_family = AF_INET,
-			.sin_port = htons((uint16_t) port),
-			.sin_addr = { .s_addr = htonl(INADDR_LOOPBACK) },
-		};
-		int rc = bind(fd, (struct sockaddr *) &addr, sizeof(addr));
-		close(fd);
-
-		if (rc == 0)
-		{
-			if (reserved_count < 64)
-			{
-				reserved[reserved_count++] = port;
-			}
-			return port;
-		}
-	}
-	log_fatal("Could not find a free TCP port for monitor exposure");
-	exit(1);
-}
-
-
 bool
 compose_gen_write(TestCluster *cluster,
 				  const char *path,
@@ -835,12 +750,6 @@ compose_gen_write(TestCluster *cluster,
 	/* ---- monitor (optional) ---- */
 	if (cluster->withMonitor)
 	{
-		/* allocate a random free host port for the monitor's postgres */
-		if (cluster->monitorHostPort == 0)
-		{
-			cluster->monitorHostPort = pick_free_port();
-		}
-
 		fformat(f, "  monitor:\n");
 		if (cluster->monitorImageTarget[0])
 		{
@@ -915,11 +824,19 @@ compose_gen_write(TestCluster *cluster,
 					"      PG_AUTOCTL_EXTENSION_VERSION: \"%s\"\n",
 					cluster->extensionVersion);
 		}
+
+		/*
+		 * Use an ephemeral host port ("0:5432") so Docker picks a free port
+		 * at bind time rather than at compose-file generation time.  This
+		 * eliminates the TOCTOU race in pick_free_port() where the probed
+		 * port could be taken by the time Docker tries to bind it.
+		 * test_runner.c reads the actual port back after compose up via
+		 * "docker compose port monitor 5432" and stores it in
+		 * cluster->monitorHostPort for the libpq LISTEN/NOTIFY connection.
+		 */
 		fformat(f,
 				"    ports:\n"
-				"      - \"%d:5432\"\n",
-				cluster->monitorHostPort);
-
+				"      - \"0:5432\"\n");
 
 		if (cluster->legacyStartup)
 		{
@@ -959,11 +876,6 @@ compose_gen_write(TestCluster *cluster,
 	/* ---- second monitor (initially stopped, for replace-monitor tests) ---- */
 	if (cluster->secondMonitorName[0])
 	{
-		if (cluster->secondMonitorHostPort == 0)
-		{
-			cluster->secondMonitorHostPort = pick_free_port();
-		}
-
 		const char *svc = cluster->secondMonitorName;
 		fformat(f, "  %s:\n", svc);
 		write_image_stanza(f, cluster, contextDir);
@@ -995,8 +907,7 @@ compose_gen_write(TestCluster *cluster,
 		compose_service_ip(projectName, 3, secondMonitorIp, sizeof(secondMonitorIp));
 		fformat(f,
 				"    ports:\n"
-				"      - \"%d:5432\"\n",
-				cluster->secondMonitorHostPort);
+				"      - \"0:5432\"\n");
 		write_node_command(f, cluster, NODE_INI_PATH);
 		compose_write_extra_hosts(f, cluster, projectName);
 		fformat(f,
