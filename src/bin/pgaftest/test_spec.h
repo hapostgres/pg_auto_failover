@@ -113,7 +113,7 @@ typedef struct TestCluster
 	char ssl[32];                /* self-signed | cert | off; default self-signed */
 	char auth[32];               /* trust | md5 | scram; default trust */
 	char monitorPassword[256];   /* password for autoctl_node; embedded in monitor URI */
-	int monitorHostPort;         /* random free host port mapped to monitor:5432 */
+	int monitorHostPort;         /* actual host port bound to monitor:5432; resolved after compose up */
 	char extensionVersion[64];   /* PG_AUTOCTL_EXTENSION_VERSION env var for monitor */
 
 	/*
@@ -124,7 +124,7 @@ typedef struct TestCluster
 	 */
 	char secondMonitorName[64];  /* "" when no second monitor */
 	bool secondMonitorStopped;   /* true when declared with "launch deferred" */
-	int secondMonitorHostPort;   /* random free host port for second monitor */
+	int secondMonitorHostPort;   /* actual host port for second monitor; resolved after compose start */
 
 	char monitorDebianCluster[64]; /* debian-cluster name for the monitor, "" otherwise */
 	char monitorImageTarget[64];   /* Dockerfile build target for monitor; "" = "run" */
