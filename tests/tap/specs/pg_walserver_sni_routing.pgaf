@@ -118,8 +118,11 @@ step test_003_unresolved_cluster_fails_cleanly {
     # plain 127.0.0.1: no SNI hostname at all (fe-secure-openssl.c never
     # sends SNI for a literal IP, RFC 6066), and "replication" matches no
     # named cluster and there is no "*" wildcard here -- must fail cleanly,
-    # never accidentally fall through to either real cluster
-    exec walserver bash -c 'out=$(psql "host=127.0.0.1 port=6544 dbname=replication replication=true sslmode=require" -Atc "IDENTIFY_SYSTEM" 2>&1); echo "$out" | grep -qi "does not exist" || { echo "got: $out"; false; }'
+    # never accidentally fall through to either real cluster.
+    # The HBA check fires before cluster routing for IP connections, so the
+    # rejection may say "HBA entry" (HBA) or "does not exist" (cluster
+    # routing): both are correct rejections; accept either.
+    exec walserver bash -c 'out=$(psql "host=127.0.0.1 port=6544 dbname=replication replication=true sslmode=require" -Atc "IDENTIFY_SYSTEM" 2>&1); echo "$out" | grep -qiE "does not exist|HBA entry" || { echo "got: $out"; false; }'
 }
 
 step test_004_no_tls_refuses_to_start_with_two_clusters {

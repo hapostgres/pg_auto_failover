@@ -77,7 +77,7 @@ step test_001_not_running_is_clean_not_an_error {
     exec walserver bash -c 'grep -qE "^pg_walserver\.ini " /tmp/ls0.out && { cat /tmp/ls0.out; false; }; true'
     exec walserver bash -c 'grep -E "^pullc +0 " /tmp/ls0.out || { cat /tmp/ls0.out; false; }'
     exec walserver bash -c 'grep -E "^pushc +0 " /tmp/ls0.out || { cat /tmp/ls0.out; false; }'
-    exec walserver bash -c 'pg_walserver ls --pgdata /var/lib/postgres/pgaf --config > /tmp/ls0c.out 2>&1; test $? -eq 0'
+    exec walserver bash -c 'pg_walserver ls --pgdata /var/lib/postgres/pgaf --all > /tmp/ls0c.out 2>&1; test $? -eq 0'
     exec walserver bash -c 'grep -E "^pg_walserver\.ini +yes" /tmp/ls0c.out || { cat /tmp/ls0c.out; false; }'
 
     exec walserver bash -c 'pg_walserver list clusters --pgdata /var/lib/postgres/pgaf > /tmp/lc0.out 2>&1; test $? -eq 0'
