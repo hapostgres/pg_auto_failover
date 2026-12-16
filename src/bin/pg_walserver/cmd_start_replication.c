@@ -593,8 +593,19 @@ cmd_start_replication(int sock, const WsCluster *cluster,
 
 		char buffer[WS_STREAM_CHUNK_SIZE];
 		size_t got = fread(buffer, 1, sizeof(buffer), file);
+		int readError = ferror(file);   /* must check before fclose */
 
 		fclose(file);
+
+		if (got == 0 && readError)
+		{
+			log_error("START_REPLICATION: read error on \"%s\": %m", readPath);
+			ws_send_error_response(sock, "58030", "WAL segment read error");
+			slot_feedback_persist(&slotState, time(NULL));
+			ws_replication_slot_unlock(slotLockFd);
+			ws_connection_close_after_command = true;
+			return;
+		}
 
 		if (!isComplete)
 		{

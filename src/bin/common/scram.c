@@ -344,6 +344,25 @@ scram_server_first(ScramServerState *state, const ScramVerifier *verifier,
 		return false;
 	}
 
+	/*
+	 * RFC 5802 §5: the nonce must consist entirely of printable ASCII
+	 * characters (0x21-0x7E) excluding the comma (0x2C). A comma in the
+	 * nonce would confuse the attribute parser for the combined nonce in
+	 * server-first and client-final.
+	 */
+	for (size_t i = 0; i < nonceLen; i++)
+	{
+		unsigned char c = (unsigned char) clientNonce[i];
+
+		if (c < 0x21 || c > 0x7E || c == ',')
+		{
+			log_warn("SCRAM: client nonce contains an invalid character "
+					 "(0x%02x at position %zu); RFC 5802 §5 requires printable "
+					 "ASCII excluding ','", c, i);
+			return false;
+		}
+	}
+
 	uint8 rawNonce[18];
 	char serverNonce[64];
 

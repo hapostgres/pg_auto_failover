@@ -204,6 +204,18 @@ cmd_archive_file(int sock, const WsCluster *cluster, const char *filename)
 		free(payload);
 	}
 
+	if (!oversized && !writeFailed && !clientFailed)
+	{
+		if (fdatasync(fd) != 0)
+		{
+			log_error("ARCHIVE_FILE: fdatasync \"%s\" failed: %m", tmpPath);
+			close(fd);
+			unlink(tmpPath);
+			ws_send_error_response(sock, "58030", "failed to sync the received file");
+			return;
+		}
+	}
+
 	close(fd);
 
 	if (clientFailed)

@@ -663,6 +663,12 @@ hba_parse(const char *hbaPath, char *contents, HbaRule **rulesOut,
 				{
 					free(fields[i]);
 				}
+
+				/* free strdup'd fields from all rules already committed */
+				for (int j = 0; j < count; j++)
+				{
+					hba_rule_free_fields(&rules[j]);
+				}
 				destroyPQExpBuffer(lineBuffer);
 				free(rules);
 				return false;
@@ -698,6 +704,12 @@ hba_parse(const char *hbaPath, char *contents, HbaRule **rulesOut,
 			for (int i = 0; i < nfields; i++)
 			{
 				free(fields[i]);
+			}
+
+			/* free strdup'd fields from all rules already committed */
+			for (int j = 0; j < count; j++)
+			{
+				hba_rule_free_fields(&rules[j]);
 			}
 			destroyPQExpBuffer(lineBuffer);
 			free(rules);
