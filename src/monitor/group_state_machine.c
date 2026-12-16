@@ -267,6 +267,52 @@ MatchStateSet(ReplicationState actual, ReplicationStateSet declared)
 
 
 /*
+ * ReplicationStateSetPattern matches a single ReplicationState against a
+ * declared set, or matches anything when no set was declared (states.count
+ * == 0 -- the zero-value default every row gets for free, same convention
+ * BoolPattern's own BOOL_ANY already uses). Used for fields read off a
+ * node's onDiskSnapshot (node_metadata.h): there's no "assigned" side to
+ * pair it with the way NodeStatePattern has goalState, so it doesn't need
+ * that struct's extra machinery, just a set-or-any match.
+ */
+typedef struct ReplicationStateSetPattern
+{
+	ReplicationStateSet states;
+} ReplicationStateSetPattern;
+
+static bool
+ReplicationStateSetPatternMatches(ReplicationState actual,
+								  ReplicationStateSetPattern pattern)
+{
+	return pattern.states.count == 0 || MatchStateSet(actual, pattern.states);
+}
+
+
+/*
+ * NodeSnapshotMatchesPattern matches a ReplicationStateSetPattern against
+ * node->onDiskSnapshot->reportedState (node_metadata.h), the only field this
+ * table currently reads off a node's snapshot rather than its live value.
+ * Unlike ReplicationStateSetPatternMatches's own caller, this one also owns
+ * the NULL guard: node itself can be NULL (no node in this role), and even a
+ * real node's onDiskSnapshot is only ever populated for the reporting node
+ * during the one node_active() call that captured it (see NodeActive(),
+ * node_active_protocol.c) -- primaryNode/otherNode/candidateNode roles, and
+ * every dispatch path that never goes through NodeActive() at all, never get
+ * one. Either case is treated as "no previous state to match against",
+ * i.e. only a declared-empty pattern (don't care) matches.
+ */
+static bool
+NodeSnapshotMatchesPattern(const AutoFailoverNode *node,
+						   ReplicationStateSetPattern pattern)
+{
+	return node == NULL || node->onDiskSnapshot == NULL
+		   ? pattern.states.count == 0
+		   : ReplicationStateSetPatternMatches(node->onDiskSnapshot->reportedState,
+											   pattern);
+}
+
+
+/*
  * Same reasoning as STATES() above: no compound-literal cast, since every use
  * is nested inside another static aggregate's designated initializer (e.g.
  * ".statePattern = FSM_STATE(x)" inside a MonitorFSMTransition row).
@@ -302,6 +348,34 @@ static const NodeStatePattern FSM_PRIMARY_ROLE_STATES = {
 	.reportedStates = STATES(REPLICATION_STATE_PRIMARY,
 							 REPLICATION_STATE_WAIT_PRIMARY,
 							 REPLICATION_STATE_APPLY_SETTINGS),
+};
+
+/*
+ * primary already converged to PRIMARY, OR mid-promotion toward it
+ * (reportedState=WAIT_PRIMARY, goalState already PRIMARY) -- the exact
+ * window pos 302 below needs to catch, and deliberately NOT a plain
+ * NODE_STATE_REPORTED pattern on {PRIMARY, WAIT_PRIMARY}: reportedState
+ * alone can't tell a primary mid-promotion (goalState=PRIMARY) apart from
+ * one simply sitting at steady WAIT_PRIMARY with no promotion pending
+ * (goalState=WAIT_PRIMARY too, e.g. waiting on its first quorum secondary)
+ * -- confirmed live by node_active_protocol.sql's own ordinary one-standby
+ * scenario, which must still resolve wait_primary -> primary directly.
+ * TRANSITIONING's AND of reportedStates/assignedStates excludes that
+ * steady case while still matching reported=PRIMARY (goal is then
+ * necessarily PRIMARY too, same as FSM_PRIMARY_OR_APPLY_SETTINGS_ONLY
+ * would require).
+ *
+ * Deliberately excludes JOIN_PRIMARY from reportedStates, unlike
+ * FSM_WAIT_OR_JOIN_PRIMARY_TRANSITIONING_TO_PRIMARY above: no
+ * (JOIN_PRIMARY_STATE, APPLY_SETTINGS_STATE) transition exists in the
+ * keeper's own FSM table (fsm.c), so admitting it here would assign a
+ * goalState the keeper has no transition function for.
+ */
+static const NodeStatePattern FSM_PRIMARY_CONVERGED_OR_PROMOTING = {
+	.kind = NODE_STATE_TRANSITIONING,
+	.reportedStates = STATES(REPLICATION_STATE_PRIMARY,
+							 REPLICATION_STATE_WAIT_PRIMARY),
+	.assignedStates = STATES(REPLICATION_STATE_PRIMARY),
 };
 
 /*
@@ -510,6 +584,9 @@ typedef struct NodeStatusPattern
 	BoolPattern replicationQuorum;
 	BoolPattern isComparableToReferenceTli;
 	BoolPattern unreachableFromDemoteTimeout;
+
+	/* matched against status->node->onDiskSnapshot->reportedState, not status->node->reportedState itself */
+	ReplicationStateSetPattern previouslyReportedState;
 } NodeStatusPattern;
 
 static void
@@ -667,7 +744,9 @@ NodeMatchesPattern(const NodeStatus *status, const NodeStatusPattern *pattern)
 		   BoolMatchesPattern(status->isComparableToReferenceTli,
 							  pattern->isComparableToReferenceTli) &&
 		   BoolMatchesPattern(unreachableFromDemoteTimeout,
-							  pattern->unreachableFromDemoteTimeout);
+							  pattern->unreachableFromDemoteTimeout) &&
+		   NodeSnapshotMatchesPattern(status->node,
+									  pattern->previouslyReportedState);
 }
 
 
@@ -2689,6 +2768,71 @@ static const MonitorFSMTransition MonitorFSM[] = {
 		  "converged secondary, reportedTLI not an ancestor of reference -> catchingup" },
 
 	/*
+	 * catchingup -> secondary transition (reportedState, not just
+	 * goalState), primary already serving in some primary-role capacity --
+	 * this is the moment this node actually becomes a ready failover
+	 * candidate, which is exactly what synchronized_standby_slots() filters
+	 * on (see that function's own comment). The ordinary "wait_standby,
+	 * primary converged primary -> catchingup + apply_settings" row (pos
+	 * 317 below) already forces apply_settings on the primary the moment a
+	 * quorum member *starts* catching up (too early for
+	 * synchronized_standby_slots to include it, by design) -- nothing
+	 * forced a *second* apply_settings once the node actually finished, so
+	 * a primary that had already converged to steady "primary" before
+	 * this node got here never got told to re-fetch and re-apply
+	 * synchronized_standby_slots, and kept applying whatever shorter list
+	 * it last fetched, indefinitely.
+	 *
+	 * Gated on previouslyReportedState (onDiskSnapshot's reportedState,
+	 * node_metadata.h) being catchingup, not just the plain
+	 * FSM_STATE(SECONDARY) above: the latter also matches every ordinary
+	 * steady heartbeat from every secondary forever after, which would
+	 * force the primary through this same cascade on every single one of
+	 * them, an infinite apply_settings <-> primary ping-pong. Requiring
+	 * the *previous* value to have been catchingup pins this to the one
+	 * call where the transition actually happens.
+	 *
+	 * primaryNode is gated on FSM_PRIMARY_CONVERGED_OR_PROMOTING, not
+	 * FSM_STATE(PRIMARY) (which also requires goalState to already
+	 * agree): fsm_enable_sync_rep()'s own WAIT_PRIMARY -> PRIMARY keeper
+	 * transition is retried every heartbeat until
+	 * primary_standby_has_caught_up() succeeds, re-fetching
+	 * synchronized_standby_slots fresh on every retry -- and that LOCAL
+	 * pg_stat_replication check can succeed off a single caught-up standby
+	 * before a SECOND standby's own catchingup -> secondary transition has
+	 * landed in this very table. If that second transition is processed
+	 * while the primary's row still reads reportedState=WAIT_PRIMARY (goal
+	 * already PRIMARY, i.e. mid-promotion), the strict FSM_STATE(PRIMARY)
+	 * version of this row would simply not match -- and since this is a
+	 * one-time transition per standby (gated on previouslyReportedState
+	 * above), it can never retroactively fire again for that standby,
+	 * leaving the primary stuck on its shorter list indefinitely. Matching
+	 * reportedState=WAIT_PRIMARY *with goalState already PRIMARY* catches
+	 * the primary in that same mid-promotion window and routes it through
+	 * apply_settings regardless -- but not a primary merely sitting at
+	 * steady WAIT_PRIMARY with no promotion pending (goalState still
+	 * WAIT_PRIMARY too), which must keep resolving straight to PRIMARY on
+	 * its own next heartbeat undisturbed (see
+	 * FSM_PRIMARY_CONVERGED_OR_PROMOTING's own comment).
+	 */
+	{ .pos = 302,
+	  .sectionPath = {
+		  MONITOR_FSM_SECTION_REPORTING_NODE,
+		  MONITOR_FSM_SECTION_FROM_CONTEXT
+	  },
+	  .activeNode = { .statePattern = FSM_STATE(REPLICATION_STATE_SECONDARY),
+					  .candidateEligible = BOOL_TRUE,
+					  .previouslyReportedState = {
+						  .states = STATES(REPLICATION_STATE_CATCHINGUP)
+					  }
+	  },
+	  .primaryNode = { .statePattern = FSM_PRIMARY_CONVERGED_OR_PROMOTING },
+	  .otherNodeAssignedState = GOAL(REPLICATION_STATE_APPLY_SETTINGS),
+	  .comment =
+		  "catchingup -> secondary, primary converged primary or "
+		  "mid-promotion to it -> apply_settings" },
+
+	/*
 	 * replication stall (#997): primary healthy, no standby past
 	 * replication_stall_timeout
 	 */
@@ -4225,6 +4369,32 @@ NodeStatePatternReportedStatesText(const NodeStatePattern *pattern, bool *isNull
 	} while (0)
 
 /*
+ * Same idea as APPEND_BOOL_CONDITION, for a ReplicationStateSetPattern
+ * field: skips an empty set (the "don't care" default every row gets for
+ * free), otherwise renders "name=state1|state2|...".
+ */
+#define APPEND_STATE_SET_CONDITION(buf, name, statesPattern) \
+	do { \
+		if ((statesPattern).states.count > 0) \
+		{ \
+			if ((buf)->len > 0) \
+			{ \
+				appendStringInfoString((buf), ", "); \
+			} \
+			appendStringInfo((buf), "%s=", (name)); \
+			for (int i = 0; i < (statesPattern).states.count; i++) \
+			{ \
+				if (i > 0) \
+				{ \
+					appendStringInfoString((buf), "|"); \
+				} \
+				appendStringInfoString((buf), ReplicationStateGetName( \
+										   (statesPattern).states.states[i])); \
+			} \
+		} \
+	} while (0)
+
+/*
  * AppendNodeStateGoalCondition appends a role's own goal-state precondition
  * to buf, when its statePattern is NODE_STATE_ASSIGNED/NOT_ASSIGNED: "the
  * node's EXISTING goal (before this dispatch runs) must/must not already be
@@ -4316,6 +4486,8 @@ NodeStatusPatternConditionsText(const NodeStatusPattern *pattern, bool *isNull)
 						  pattern->isComparableToReferenceTli);
 	APPEND_BOOL_CONDITION(&buf, "unreachableFromDemoteTimeout",
 						  pattern->unreachableFromDemoteTimeout);
+	APPEND_STATE_SET_CONDITION(&buf, "previouslyReportedState",
+							   pattern->previouslyReportedState);
 
 	if (buf.len == 0)
 	{
@@ -5044,7 +5216,8 @@ NodeStatusPatternOtherFieldsAreAny(const NodeStatusPattern *pattern)
 		   pattern->isCitusWorkerGroup == BOOL_ANY &&
 		   pattern->replicationQuorum == BOOL_ANY &&
 		   pattern->isComparableToReferenceTli == BOOL_ANY &&
-		   pattern->unreachableFromDemoteTimeout == BOOL_ANY;
+		   pattern->unreachableFromDemoteTimeout == BOOL_ANY &&
+		   pattern->previouslyReportedState.states.count == 0;
 }
 
 

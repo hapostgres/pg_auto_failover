@@ -175,6 +175,13 @@ step test_005_002_fail_primary_again {
     # primary; without node2 back online only node3 would report, stalling
     # the failover indefinitely.
     compose start node2
+    # Wait for node2 to reach secondary before killing node1.  If we kill
+    # node1 while node2 is still in pg_rewind / catchingup, node2 may not be
+    # able to finish catching up to the (now dead) primary, and the monitor
+    # stalls waiting for a second LSN report that never arrives.  Once node2
+    # is secondary it is streaming and enters report_lsn within milliseconds
+    # of node1's death, satisfying the quorum immediately.
+    wait until node2 assigned-state = secondary  timeout 120s
     compose kill node1
     # report_lsn here can be transient down to microseconds: monitor logs have
     # shown node3's own goalState/reportedState converge on report_lsn and

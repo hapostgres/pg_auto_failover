@@ -22,8 +22,10 @@
 #include "pghba.h"
 #include "pgsql.h"
 #include "primary_standby.h"
+#include "runprogram.h"
 #include "signals.h"
 #include "state.h"
+#include "string_utils.h"
 #include "system_utils.h"
 #include "timeline_history.h"
 
@@ -2646,4 +2648,170 @@ standby_check_timeline_with_upstream(LocalPostgresServer *postgres)
 	}
 
 	return upstreamTimeline == localTimeline;
+}
+
+
+/*
+ * primary_start_analyze_after_promotion forks a child that runs
+ * "vacuumdb --all --analyze-only" in the background, redirecting its output
+ * to PGDATA/pg_analyze_after_promotion_tliN.log where N is the current
+ * timeline ID.  One log file per promotion; they accumulate so that history
+ * is not lost when the node is promoted again.  The parent returns immediately
+ * so promotion is never delayed.  Returns false only when fork(2) itself
+ * fails; a failure to exec is handled in the child.
+ *
+ * If a previous vacuumdb child from an earlier promotion is still running
+ * when this is called, it is killed before the new one is started.
+ */
+bool
+primary_start_analyze_after_promotion(LocalPostgresServer *postgres)
+{
+	PostgresSetup *pgSetup = &(postgres->postgresSetup);
+	char vacuumdb_path[MAXPGPATH];
+	char logpath[MAXPGPATH];
+	char portStr[32];
+	int logfd;
+	pid_t pid;
+
+	/* kill any previous vacuumdb child that is still in flight */
+	if (postgres->analyzeAfterPromotionPid != 0)
+	{
+		log_info("Sending SIGTERM to previous ANALYZE process (pid %d) "
+				 "before starting a new one",
+				 postgres->analyzeAfterPromotionPid);
+		(void) kill(postgres->analyzeAfterPromotionPid, SIGTERM);
+
+		/* reap it so it doesn't become a zombie */
+		(void) waitpid(postgres->analyzeAfterPromotionPid, NULL, 0);
+
+		postgres->analyzeAfterPromotionPid = 0;
+		postgres->analyzeAfterPromotionLogPath[0] = '\0';
+	}
+
+	path_in_same_directory(pgSetup->pg_ctl, "vacuumdb", vacuumdb_path);
+	sformat(logpath, sizeof(logpath), "%s/pg_analyze_after_promotion_tli%u.log",
+			pgSetup->pgdata, pgSetup->control.timeline_id);
+	sformat(portStr, sizeof(portStr), "%d", pgSetup->pgport);
+
+	/*
+	 * Open the log file in the parent so that we can report the error here
+	 * rather than losing it inside the child.  The child inherits the fd
+	 * across fork() and execute_program() will dup2() it onto stdout/stderr
+	 * before exec(), so there is no need for the child to open it again.
+	 */
+	logfd = open(logpath, FOPEN_FLAGS_W, 0600);
+
+	if (logfd < 0)
+	{
+		log_error("Failed to open ANALYZE log file \"%s\": %m", logpath);
+		return false;
+	}
+
+	char *args[] = {
+		(char *) vacuumdb_path,
+		"--all", "--analyze-only",
+		"--verbose",
+		"--no-password",
+		"--host", pgSetup->pghost,
+		"--port", portStr,
+		"--username", pgSetup->username,
+		NULL
+	};
+
+	Program prog = { 0 };
+
+	initialize_program(&prog, args, false);
+	prog.capture = false;
+	prog.stdOutFd = logfd;
+	prog.stdErrFd = logfd;
+
+	/*
+	 * We need the child to run in the background (non-blocking), so we fork
+	 * here and call execute_program() in the child.  execute_program() does
+	 * the dup2(logfd, STDOUT/STDERR) and execv() dance for us.
+	 */
+	fflush(stdout);
+	fflush(stderr);
+
+	pid = fork();
+
+	if (pid < 0)
+	{
+		log_error("Failed to fork vacuumdb for ANALYZE after promotion: %m");
+		close(logfd);
+		free_program(&prog);
+		return false;
+	}
+
+	if (pid == 0)
+	{
+		/* child: execute_program() dup2s logfd and execs vacuumdb */
+		execute_program(&prog);
+
+		/* execute_program() only returns on failure */
+		_exit(EXIT_CODE_INTERNAL_ERROR);
+	}
+
+	/* parent: close our copy of the log fd (child has its own) */
+	close(logfd);
+	free_program(&prog);
+
+	postgres->analyzeAfterPromotionPid = pid;
+	postgres->analyzeAfterPromotionStartTime = (uint64_t) time(NULL);
+	strlcpy(postgres->analyzeAfterPromotionLogPath, logpath, MAXPGPATH);
+
+	log_info("Running ANALYZE on all databases after promotion "
+			 "(pid %d, log: %s)", pid, logpath);
+
+	return true;
+}
+
+
+/*
+ * primary_check_analyze_completion is called each keeper tick.  When a
+ * background vacuumdb child is running it reaps it with WNOHANG and logs the
+ * outcome.  The check is a no-op when no child is in flight.
+ */
+void
+primary_check_analyze_completion(LocalPostgresServer *postgres)
+{
+	if (postgres->analyzeAfterPromotionPid == 0)
+	{
+		return;
+	}
+
+	int status = 0;
+	pid_t result = waitpid(postgres->analyzeAfterPromotionPid, &status, WNOHANG);
+
+	if (result == 0)
+	{
+		/* child still running */
+		return;
+	}
+
+	double elapsed =
+		(double) (time(NULL) - (time_t) postgres->analyzeAfterPromotionStartTime);
+	char elapsedStr[9] = { 0 };
+
+	(void) IntervalToString(elapsed, elapsedStr, sizeof(elapsedStr));
+
+	if (result > 0 && WIFEXITED(status) && WEXITSTATUS(status) == 0)
+	{
+		log_info("ANALYZE completed on all databases after promotion in %s",
+				 elapsedStr);
+	}
+	else
+	{
+		int exitCode = (result > 0 && WIFEXITED(status)) ? WEXITSTATUS(status) : -1;
+
+		log_warn("ANALYZE after promotion failed (exit %d) after %s, "
+				 "see %s",
+				 exitCode,
+				 elapsedStr,
+				 postgres->analyzeAfterPromotionLogPath);
+	}
+
+	postgres->analyzeAfterPromotionPid = 0;
+	postgres->analyzeAfterPromotionStartTime = 0;
+	postgres->analyzeAfterPromotionLogPath[0] = '\0';
 }
