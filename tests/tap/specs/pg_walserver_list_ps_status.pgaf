@@ -104,6 +104,7 @@ step test_002_serve_running_ps_status_ls_and_backups {
     exec walserver bash -c 'grep -E "receivewal\([0-9]+\) pullc, running" /tmp/ps1.out || { cat /tmp/ps1.out; false; }'
     exec walserver bash -c 'grep -q "pushc" /tmp/ps1.out && { echo "pushc has no receivewal worker, must not appear in ps"; cat /tmp/ps1.out; false; } || true'
 
+    exec walserver bash -c 'for i in $(seq 60); do pg_walserver status --pgdata /var/lib/postgres/pgaf 2>/dev/null | grep -q "bootstrap backups pending: 0" && exit 0; sleep 1; done; pg_walserver status --pgdata /var/lib/postgres/pgaf; exit 1'
     exec walserver bash -c 'pg_walserver status --pgdata /var/lib/postgres/pgaf > /tmp/status1.out 2>&1'
     exec walserver bash -c 'grep -q "pg_walserver: running" /tmp/status1.out || { cat /tmp/status1.out; false; }'
     exec walserver bash -c 'grep -q "receivewal workers: 1/1 running" /tmp/status1.out || { cat /tmp/status1.out; false; }'
