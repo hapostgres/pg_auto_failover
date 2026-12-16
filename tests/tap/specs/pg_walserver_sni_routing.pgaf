@@ -140,7 +140,7 @@ step test_004_no_tls_refuses_to_start_with_two_clusters {
     # entirely independent of the still-running primary instance. (cli_
     # serve.c's own startup validation rejects the missing-TLS case before
     # ever touching/checking a pidfile, so the copy needs no other cleanup.)
-    exec walserver bash -c 'rm -rf /tmp/sni-notls && cp -a /var/lib/postgres/pgaf /tmp/sni-notls && rm -f /tmp/sni-notls/server.crt /tmp/sni-notls/server.key /tmp/sni-notls/pg_walserver.pid /tmp/sni-notls/pg_walserver_ps.status'
+    exec walserver bash -c 'rm -rf /tmp/sni-notls && cp -a /var/lib/postgres/pgaf /tmp/sni-notls 2>/dev/null; test -d /tmp/sni-notls && rm -f /tmp/sni-notls/server.crt /tmp/sni-notls/server.key /tmp/sni-notls/pg_walserver.pid /tmp/sni-notls/pg_walserver_ps.status /tmp/sni-notls/*.tmp.*'
     exec walserver bash -c 'if pg_walserver serve --pgdata /tmp/sni-notls --port 6545 2>/tmp/sni-refuse.log; then cat /tmp/sni-refuse.log; false; fi'
     exec walserver bash -c 'grep -qi "named clusters but TLS is not" /tmp/sni-refuse.log'
 }
