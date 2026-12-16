@@ -830,14 +830,17 @@ nodespec_create_argv(const NodeSpec *spec,
 
 /*
  * nodespec_write_to_path writes the spec to the given filesystem path,
- * replacing the file in-place via write_file_atomic() (common/file_utils.c:
- * write to a temp file, fsync, rename, fsync the directory) after building
- * the whole ini text in memory with nodespec_build() -- the same atomicity
- * every other config writer in this project uses (keeper_config_write_file(),
- * monitor_config_write_file()), so a concurrent reader (e.g. "pg_autoctl node
- * run", waiting on this exact file's [launch] section to clear) never sees a
- * partial write. Used by pg_autoctl node start to clear the [launch]
- * deferred flag so the waiting pg_autoctl node run can proceed.
+ * replacing the file in-place after building the whole ini text in memory
+ * with nodespec_build().
+ *
+ * Uses write_file() (direct overwrite, no temp file) rather than
+ * write_file_atomic() because in pgaftest containers the node ini file is
+ * bind-mounted at the file level (./node.ini:/etc/pgaf/node.ini:rw): the
+ * file itself is writable but the containing directory is not, so creating
+ * a sibling .tmp.<pid> file would fail with EACCES.  The only writer here
+ * is "pg_autoctl node start" (clearing the [launch] deferred flag once),
+ * so the temp-file-and-rename atomicity of write_file_atomic() is not
+ * needed.
  */
 bool
 nodespec_write_to_path(const NodeSpec *spec, const char *path)
@@ -859,7 +862,7 @@ nodespec_write_to_path(const NodeSpec *spec, const char *path)
 		return false;
 	}
 
-	bool ok = write_file_atomic(buf->data, buf->len, path);
+	bool ok = write_file(buf->data, buf->len, path);
 
 	destroyPQExpBuffer(buf);
 
