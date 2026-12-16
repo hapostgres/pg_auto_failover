@@ -96,18 +96,20 @@ auth_timeout_handler(int signo)
 
 
 /*
- * create_listen_socket creates, binds (SO_REUSEADDR, INADDR_ANY) and
- * listen()s on a TCP socket for the given port. Returns -1 on any failure,
- * having logged it and cleaned up the socket.
+ * create_listen_socket creates, binds (SO_REUSEADDR) and listen()s on a TCP
+ * socket for the given port and address family. Returns -1 on failure, having
+ * logged it and cleaned up the socket. For AF_INET6, IPV6_V6ONLY is set so
+ * it handles IPv6 connections only and does not shadow the AF_INET socket.
  */
 static int
-create_listen_socket(int port)
+create_listen_socket(int port, int af)
 {
-	int sock = socket(AF_INET, SOCK_STREAM, 0);
+	int sock = socket(af, SOCK_STREAM, 0);
 
 	if (sock < 0)
 	{
-		log_error("Failed to create the listening socket: %m");
+		log_error("Failed to create the %s listening socket: %m",
+				  af == AF_INET6 ? "IPv6" : "IPv4");
 		return -1;
 	}
 
@@ -118,18 +120,44 @@ create_listen_socket(int port)
 		log_warn("Failed to set SO_REUSEADDR on the listening socket: %m");
 	}
 
-	struct sockaddr_in addr;
-
-	memset(&addr, 0, sizeof(addr));
-	addr.sin_family = AF_INET;
-	addr.sin_addr.s_addr = INADDR_ANY;
-	addr.sin_port = htons(port);
-
-	if (bind(sock, (struct sockaddr *) &addr, sizeof(addr)) != 0)
+	if (af == AF_INET6)
 	{
-		log_error("Failed to bind port %d: %m", port);
-		close(sock);
-		return -1;
+		int v6only = 1;
+
+		if (setsockopt(sock, IPPROTO_IPV6, IPV6_V6ONLY, &v6only, sizeof(v6only)) != 0)
+		{
+			log_warn("Failed to set IPV6_V6ONLY on the IPv6 listening socket: %m");
+		}
+
+		struct sockaddr_in6 addr6;
+
+		memset(&addr6, 0, sizeof(addr6));
+		addr6.sin6_family = AF_INET6;
+		addr6.sin6_addr = in6addr_any;
+		addr6.sin6_port = htons(port);
+
+		if (bind(sock, (struct sockaddr *) &addr6, sizeof(addr6)) != 0)
+		{
+			log_error("Failed to bind IPv6 port %d: %m", port);
+			close(sock);
+			return -1;
+		}
+	}
+	else
+	{
+		struct sockaddr_in addr;
+
+		memset(&addr, 0, sizeof(addr));
+		addr.sin_family = AF_INET;
+		addr.sin_addr.s_addr = INADDR_ANY;
+		addr.sin_port = htons(port);
+
+		if (bind(sock, (struct sockaddr *) &addr, sizeof(addr)) != 0)
+		{
+			log_error("Failed to bind IPv4 port %d: %m", port);
+			close(sock);
+			return -1;
+		}
 	}
 
 	if (listen(sock, 64) != 0)
@@ -857,11 +885,23 @@ refresh_ps_state(const WsServerConfig *config, pid_t servePid,
 bool
 ws_accept_loop(WsServerConfig *config)
 {
-	int listenSock = create_listen_socket(config->port);
+	int listenSock = create_listen_socket(config->port, AF_INET);
 
 	if (listenSock < 0)
 	{
 		return false;
+	}
+
+	/*
+	 * Best-effort IPv6 socket: log a warning but continue with IPv4-only if
+	 * the kernel doesn't support it (e.g. built without IPv6, or the platform
+	 * disables it at runtime).
+	 */
+	int listenSock6 = create_listen_socket(config->port, AF_INET6);
+
+	if (listenSock6 < 0)
+	{
+		log_warn("IPv6 listening socket unavailable; accepting IPv4 connections only");
 	}
 
 	set_signal_handlers(false);
@@ -871,8 +911,9 @@ ws_accept_loop(WsServerConfig *config)
 	int childCount = 0;
 	WsConnectionChildren connChildren = { children, &childCount };
 
-	log_info("pg_walserver listening on port %d%s%s",
+	log_info("pg_walserver listening on port %d (IPv4%s)%s%s",
 			 config->port,
+			 listenSock6 >= 0 ? "+IPv6" : "",
 			 config->clustersPath[0] != '\0' ? ", clusters " : " (no clusters file)",
 			 config->clustersPath[0] != '\0' ? config->clustersPath : "");
 
@@ -922,9 +963,20 @@ ws_accept_loop(WsServerConfig *config)
 		FD_ZERO(&readSet);
 		FD_SET(listenSock, &readSet);
 
+		int nfds = listenSock + 1;
+
+		if (listenSock6 >= 0)
+		{
+			FD_SET(listenSock6, &readSet);
+			if (listenSock6 >= nfds)
+			{
+				nfds = listenSock6 + 1;
+			}
+		}
+
 		struct timeval timeout = { 1, 0 };   /* 1 second */
 
-		int selectRet = select(listenSock + 1, &readSet, NULL, NULL, &timeout);
+		int selectRet = select(nfds, &readSet, NULL, NULL, &timeout);
 
 		if (selectRet < 0)
 		{
@@ -945,10 +997,19 @@ ws_accept_loop(WsServerConfig *config)
 			continue;
 		}
 
+		/*
+		 * Accept from whichever socket is ready. If both are ready in the
+		 * same tick, the IPv4 socket wins this iteration; the IPv6 one will
+		 * be ready again on the next tick.
+		 */
+		int acceptSock = (listenSock6 >= 0 && FD_ISSET(listenSock6, &readSet) &&
+						  !FD_ISSET(listenSock, &readSet))
+						 ? listenSock6 : listenSock;
+
 		struct sockaddr_storage clientAddr;
 		socklen_t clientAddrLen = sizeof(clientAddr);
 
-		int clientSock = accept(listenSock,
+		int clientSock = accept(acceptSock,
 								(struct sockaddr *) &clientAddr,
 								&clientAddrLen);
 
@@ -994,10 +1055,14 @@ ws_accept_loop(WsServerConfig *config)
 			/*
 			 * Child: no exec(), just call straight into the connection
 			 * handler -- matches real Postgres's BackendMain() model. It
-			 * inherits nothing but the client socket: the listening socket
-			 * is closed.
+			 * inherits nothing but the client socket: the listening sockets
+			 * are closed.
 			 */
 			close(listenSock);
+			if (listenSock6 >= 0)
+			{
+				close(listenSock6);
+			}
 
 			signal(SIGCHLD, SIG_DFL);
 			handle_connection(clientSock, config);
@@ -1011,6 +1076,10 @@ ws_accept_loop(WsServerConfig *config)
 	}
 
 	close(listenSock);
+	if (listenSock6 >= 0)
+	{
+		close(listenSock6);
+	}
 
 	/*
 	 * Stop every "receivewal = pull" cluster's own supervised pg_receivewal
