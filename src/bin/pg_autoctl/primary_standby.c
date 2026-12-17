@@ -2316,14 +2316,18 @@ standby_cleanup_as_primary(LocalPostgresServer *postgres)
  * past that point, we replayed WAL that the upstream's lineage never
  * produced: a genuine fork, not just lag.
  *
- * Returns true when ancestry is confirmed (or trivially, when the timelines
- * already match). Returns false both when a genuine divergence is detected
- * and when the local timeline doesn't appear in the upstream's history at
- * all (unrelated history); callers should treat both as "needs pg_rewind",
- * not "just keep retrying".
+ * Sets *isAncestor to true when ancestry is confirmed (or trivially, when the
+ * timelines already match), and to false both when a genuine divergence is
+ * detected and when the local timeline doesn't appear in the upstream's
+ * history at all (unrelated history); callers should treat both as "needs
+ * pg_rewind", not "just keep retrying".
+ *
+ * Returns false when the local checkpoint LSN could not be determined. That
+ * says nothing about the timelines: callers should retry rather than rewind.
  */
 static bool
-standby_verify_timeline_ancestry(LocalPostgresServer *postgres)
+standby_verify_timeline_ancestry(LocalPostgresServer *postgres,
+								 bool *isAncestor)
 {
 	ReplicationSource *replicationSource = &(postgres->replicationSource);
 	NodeAddress *primaryNode = &(replicationSource->primaryNode);
@@ -2332,11 +2336,26 @@ standby_verify_timeline_ancestry(LocalPostgresServer *postgres)
 	uint32_t localTLI = postgres->postgresSetup.control.timeline_id;
 	uint64_t localLSN = 0;
 
-	if (!parseLSN(postgres->postgresSetup.control.latestCheckpointLSN,
-				  &localLSN))
+	/*
+	 * pgsql_get_postgres_metadata() does not fetch the latest checkpoint
+	 * LSN, only pg_controldata does. Read it into a copy of our setup, so
+	 * that the timeline id our caller just fetched from the running server
+	 * is left alone.
+	 */
+	PostgresSetup pgSetup = postgres->postgresSetup;
+	bool missingPgdataIsOk = false;
+
+	if (!pg_controldata(&pgSetup, missingPgdataIsOk))
+	{
+		log_error("Failed to read the local latest checkpoint LSN from "
+				  "pg_controldata, see above for details");
+		return false;
+	}
+
+	if (!parseLSN(pgSetup.control.latestCheckpointLSN, &localLSN))
 	{
 		log_error("Failed to parse local latest checkpoint LSN \"%s\"",
-				  postgres->postgresSetup.control.latestCheckpointLSN);
+				  pgSetup.control.latestCheckpointLSN);
 		return false;
 	}
 
@@ -2350,10 +2369,10 @@ standby_verify_timeline_ancestry(LocalPostgresServer *postgres)
 		}
 
 		/* entry->end is InvalidXLogRecPtr (0) only for the current tip */
-		bool isAncestor =
+		*isAncestor =
 			XLogRecPtrIsInvalid(entry->end) || localLSN < entry->end;
 
-		if (!isAncestor)
+		if (!*isAncestor)
 		{
 			log_error("Local timeline %d diverges from upstream " NODE_FORMAT
 					  ": local checkpoint is at %X/%X, but timeline %d was "
@@ -2370,7 +2389,7 @@ standby_verify_timeline_ancestry(LocalPostgresServer *postgres)
 					  (uint32) entry->end);
 		}
 
-		return isAncestor;
+		return true;
 	}
 
 	log_error("Local timeline %d does not appear in the timeline history "
@@ -2381,7 +2400,9 @@ standby_verify_timeline_ancestry(LocalPostgresServer *postgres)
 			  primaryNode->host,
 			  primaryNode->port);
 
-	return false;
+	*isAncestor = false;
+
+	return true;
 }
 
 
@@ -2493,7 +2514,23 @@ standby_check_timeline_with_upstream(LocalPostgresServer *postgres)
 		 * streaming replication. Tell the two apart using the upstream's own
 		 * timeline history.
 		 */
-		if (standby_verify_timeline_ancestry(postgres))
+		bool isAncestor = false;
+
+		if (!standby_verify_timeline_ancestry(postgres, &isAncestor))
+		{
+			log_warn("Failed to check whether local timeline %d is an "
+					 "ancestor of the timeline of upstream node " NODE_FORMAT
+					 ", pg_autoctl will retry this transition.",
+					 localTimeline,
+					 primaryNode->nodeId,
+					 primaryNode->name,
+					 primaryNode->host,
+					 primaryNode->port);
+
+			return false;
+		}
+
+		if (isAncestor)
 		{
 			log_warn("Current timeline on upstream node " NODE_FORMAT
 					 " is %d, and current timeline on this standby node is "
