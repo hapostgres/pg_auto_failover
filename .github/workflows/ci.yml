@@ -335,6 +335,9 @@ jobs:
           - { PGVERSION: 17, schedule: multi-misc }
           - { PGVERSION: 17, schedule: multi-async }
           - { PGVERSION: 17, schedule: node-fsm-gaps }
+          # pg_walserver standalone: wire protocol, WAL capture, PITR, TLS,
+          # SNI routing, archive push/pull/cleanup — PG17 only (not version-specific)
+          - { PGVERSION: 17, schedule: walserver }
           - { PGVERSION: 17, schedule: citus-1 }
           - { PGVERSION: 17, schedule: citus-2 }
           # citus on PG18 (supported); allow failure until officially validated
