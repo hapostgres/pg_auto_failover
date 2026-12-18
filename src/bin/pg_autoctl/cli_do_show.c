@@ -71,7 +71,7 @@ static CommandLine do_show_version_command =
 				 "Run pg_autoctl version --json and parses the output", "", "",
 				 NULL, cli_show_version);
 
-CommandLine *do_show_subcommands[] = {
+static CommandLine *do_show_subcommands[] = {
 	&do_show_ipaddr_command,
 	&do_show_cidr_command,
 	&do_show_lookup_command,

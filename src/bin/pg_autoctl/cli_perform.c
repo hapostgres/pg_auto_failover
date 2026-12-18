@@ -55,7 +55,7 @@ CommandLine perform_switchover_command =
 				 cli_perform_failover_getopts,
 				 cli_perform_failover);
 
-CommandLine perform_promotion_command =
+static CommandLine perform_promotion_command =
 	make_command("promotion",
 				 "Perform a failover that promotes a target node",
 				 " [ --pgdata --formation --group ] --name <node name>",

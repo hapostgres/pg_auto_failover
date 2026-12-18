@@ -129,7 +129,7 @@ CommandLine do_standby_rewind =
 				 keeper_cli_keeper_setup_getopts,
 				 keeper_cli_rewind_old_primary);
 
-CommandLine do_standby_crash_recovery =
+static CommandLine do_standby_crash_recovery =
 	make_command("crash-recovery",
 				 "Setup postgres for crash-recovery and start postgres",
 				 " [ --pgdata ... ]",
@@ -158,7 +158,7 @@ CommandLine do_standby_ =
 					 "Manage a PostgreSQL standby server", NULL, NULL,
 					 NULL, do_standby);
 
-CommandLine do_pgsetup_pg_ctl =
+static CommandLine do_pgsetup_pg_ctl =
 	make_command("pg_ctl",
 				 "Find a non-ambiguous pg_ctl program and Postgres version",
 				 "[option ...]",
@@ -166,7 +166,7 @@ CommandLine do_pgsetup_pg_ctl =
 				 keeper_cli_keeper_setup_getopts,
 				 keeper_cli_pgsetup_pg_ctl);
 
-CommandLine do_pgsetup_discover =
+static CommandLine do_pgsetup_discover =
 	make_command("discover",
 				 "Discover local PostgreSQL instance, if any",
 				 "[option ...]",
@@ -174,7 +174,7 @@ CommandLine do_pgsetup_discover =
 				 keeper_cli_keeper_setup_getopts,
 				 keeper_cli_pgsetup_discover);
 
-CommandLine do_pgsetup_is_ready =
+static CommandLine do_pgsetup_is_ready =
 	make_command("ready",
 				 "Return true is the local Postgres server is ready",
 				 "[option ...]",
@@ -182,7 +182,7 @@ CommandLine do_pgsetup_is_ready =
 				 keeper_cli_keeper_setup_getopts,
 				 keeper_cli_pgsetup_is_ready);
 
-CommandLine do_pgsetup_wait_until_ready =
+static CommandLine do_pgsetup_wait_until_ready =
 	make_command("wait",
 				 "Wait until the local Postgres server is ready",
 				 "[--read-write] [--timeout N] [option ...]",
@@ -192,7 +192,7 @@ CommandLine do_pgsetup_wait_until_ready =
 				 keeper_cli_pgsetup_wait_getopts,
 				 keeper_cli_pgsetup_wait_until_ready);
 
-CommandLine do_pgsetup_startup_logs =
+static CommandLine do_pgsetup_startup_logs =
 	make_command("logs",
 				 "Outputs the Postgres startup logs",
 				 "[option ...]",
@@ -200,7 +200,7 @@ CommandLine do_pgsetup_startup_logs =
 				 keeper_cli_keeper_setup_getopts,
 				 keeper_cli_pgsetup_startup_logs);
 
-CommandLine do_pgsetup_tune =
+static CommandLine do_pgsetup_tune =
 	make_command("tune",
 				 "Compute and log some Postgres tuning options",
 				 "[option ...]",
@@ -208,7 +208,7 @@ CommandLine do_pgsetup_tune =
 				 keeper_cli_keeper_setup_getopts,
 				 keeper_cli_pgsetup_tune);
 
-CommandLine do_pgsetup_hba_lan =
+static CommandLine do_pgsetup_hba_lan =
 	make_command("hba-lan",
 				 "Append LAN CIDR trust rules to pg_hba.conf and reload Postgres",
 				 "[option ...]",
@@ -216,7 +216,7 @@ CommandLine do_pgsetup_hba_lan =
 				 keeper_cli_keeper_setup_getopts,
 				 keeper_cli_pgsetup_hba_lan);
 
-CommandLine *do_pgsetup[] = {
+static CommandLine *do_pgsetup[] = {
 	&do_pgsetup_pg_ctl,
 	&do_pgsetup_discover,
 	&do_pgsetup_is_ready,
@@ -232,7 +232,7 @@ CommandLine do_pgsetup_commands =
 					 "Manage a local Postgres setup", NULL, NULL,
 					 NULL, do_pgsetup);
 
-CommandLine do_tmux_compose_config =
+static CommandLine do_tmux_compose_config =
 	make_command("config",
 				 "Produce a docker compose configuration file for a demo",
 				 "[option ...]",
@@ -248,7 +248,7 @@ CommandLine do_tmux_compose_config =
 				 cli_do_tmux_script_getopts,
 				 cli_do_tmux_compose_config);
 
-CommandLine do_tmux_compose_script =
+static CommandLine do_tmux_compose_script =
 	make_command("script",
 				 "Produce a tmux script for a demo or a test case (debug only)",
 				 "[option ...]",
@@ -264,7 +264,7 @@ CommandLine do_tmux_compose_script =
 				 cli_do_tmux_script_getopts,
 				 cli_do_tmux_compose_script);
 
-CommandLine do_tmux_compose_session =
+static CommandLine do_tmux_compose_session =
 	make_command("session",
 				 "Run a tmux session for a demo or a test case",
 				 "[option ...]",
@@ -280,19 +280,19 @@ CommandLine do_tmux_compose_session =
 				 cli_do_tmux_script_getopts,
 				 cli_do_tmux_compose_session);
 
-CommandLine *do_tmux_compose[] = {
+static CommandLine *do_tmux_compose[] = {
 	&do_tmux_compose_config,
 	&do_tmux_compose_script,
 	&do_tmux_compose_session,
 	NULL
 };
 
-CommandLine do_tmux_compose_commands =
+static CommandLine do_tmux_compose_commands =
 	make_command_set("compose",
 					 "Set of facilities to handle docker compose sessions",
 					 NULL, NULL, NULL, do_tmux_compose);
 
-CommandLine do_tmux_script =
+static CommandLine do_tmux_script =
 	make_command("script",
 				 "Produce a tmux script for a demo or a test case (debug only)",
 				 "[option ...]",
@@ -311,7 +311,7 @@ CommandLine do_tmux_script =
 				 cli_do_tmux_script_getopts,
 				 cli_do_tmux_script);
 
-CommandLine do_tmux_session =
+static CommandLine do_tmux_session =
 	make_command("session",
 				 "Run a tmux session for a demo or a test case",
 				 "[option ...]",
@@ -331,7 +331,7 @@ CommandLine do_tmux_session =
 				 cli_do_tmux_session);
 
 
-CommandLine do_tmux_stop =
+static CommandLine do_tmux_stop =
 	make_command("stop",
 				 "Stop pg_autoctl processes that belong to a tmux session ",
 				 "[option ...]",
@@ -343,7 +343,7 @@ CommandLine do_tmux_stop =
 				 cli_do_tmux_script_getopts,
 				 cli_do_tmux_stop);
 
-CommandLine do_tmux_clean =
+static CommandLine do_tmux_clean =
 	make_command("clean",
 				 "Clean-up a tmux session processes and root dir",
 				 "[option ...]",
@@ -355,7 +355,7 @@ CommandLine do_tmux_clean =
 				 cli_do_tmux_script_getopts,
 				 cli_do_tmux_clean);
 
-CommandLine do_tmux_wait =
+static CommandLine do_tmux_wait =
 	make_command("wait",
 				 "Wait until a given node has been registered on the monitor",
 				 "[option ...] nodename [ targetState ]",
@@ -370,7 +370,7 @@ CommandLine do_tmux_wait =
 				 cli_do_tmux_script_getopts,
 				 cli_do_tmux_wait);
 
-CommandLine *do_tmux[] = {
+static CommandLine *do_tmux[] = {
 	&do_tmux_compose_commands,
 	&do_tmux_script,
 	&do_tmux_session,

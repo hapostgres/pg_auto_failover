@@ -35,7 +35,7 @@
 #include "string_utils.h"
 
 /* pidfile for this process */
-char service_pidfile[MAXPGPATH] = { 0 };
+static char service_pidfile[MAXPGPATH] = { 0 };
 
 static void remove_service_pidfile_atexit(void);
 
