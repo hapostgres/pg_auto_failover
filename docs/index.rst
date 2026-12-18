@@ -21,15 +21,14 @@ __ https://github.com/hapostgres/pg_auto_failover
 .. note::
 
    The development of pg_auto_failover was originally driven by Citus Data,
-   and then a team at Microsoft. The project is now orphaned in terms of
-   financial support: maintenance and development happen on volunteers'
-   free time.
+   and then a team at Microsoft. The project is now maintained
+   independently, and its maintenance is funded by the companies that run it
+   in production: see `OSS Maintenance
+   <https://oss.theartofpostgresql.com/pg_auto_failover/>`_ and the `Partner
+   Program <https://oss.theartofpostgresql.com/partner/>`_.
 
    For enhancements, improvements, and new features, consider contributing
    to the project. Pull Requests are reviewed as time allows.
-
-   For professional support or to sponsor ongoing maintenance, see
-   `oss.theartofpostgresql.com <https://oss.theartofpostgresql.com>`_.
 
 .. note::
 

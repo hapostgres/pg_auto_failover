@@ -141,6 +141,19 @@ the [Security TechCenter](https://technet.microsoft.com/en-us/security/default).
 * [Murat Tuncer](https://github.com/mtuncer)
 * [Jelte Fennema](https://github.com/JelteF)
 
+## Funding
+
+pg_auto_failover is open source, developed in public, and free to use. Its maintenance is
+funded by the companies that run it in production, through [OSS
+Maintenance](https://oss.theartofpostgresql.com/pg_auto_failover/). Funding is what makes a quarterly release goal
+possible, and it gives funded members an earlier look at their issues (a
+written first assessment within 5 business days, a target) and a say in the
+roadmap.
+
+Companies that ship, host or support PostgreSQL for others can join the
+[Partner Program](https://oss.theartofpostgresql.com/partner/). A public [quarterly
+report](https://oss.theartofpostgresql.com/letters/) shows what moved.
+
 ## License
 
 Copyright (c) Microsoft Corporation. All rights reserved.
