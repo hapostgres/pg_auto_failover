@@ -30,6 +30,7 @@
 #include "service_postgres_ctl.h"
 #include "signals.h"
 #include "supervisor.h"
+#include "cli_do_root.h"
 
 static void cli_do_service_postgres(int argc, char **argv);
 static void cli_do_service_pgcontroller(int argc, char **argv);
@@ -81,7 +82,7 @@ CommandLine service_node_active =
 				 cli_getopt_pgdata,
 				 cli_do_service_node_active);
 
-CommandLine service_getpid_postgres =
+static CommandLine service_getpid_postgres =
 	make_command("postgres",
 				 "Get the pid of the pg_autoctl postgres controller service",
 				 CLI_PGDATA_USAGE,
@@ -89,7 +90,7 @@ CommandLine service_getpid_postgres =
 				 cli_getopt_pgdata,
 				 cli_do_service_getpid_postgres);
 
-CommandLine service_getpid_listener =
+static CommandLine service_getpid_listener =
 	make_command("listener",
 				 "Get the pid of the pg_autoctl monitor listener service",
 				 CLI_PGDATA_USAGE,
@@ -97,7 +98,7 @@ CommandLine service_getpid_listener =
 				 cli_getopt_pgdata,
 				 cli_do_service_getpid_listener);
 
-CommandLine service_getpid_node_active =
+static CommandLine service_getpid_node_active =
 	make_command("node-active",
 				 "Get the pid of the pg_autoctl keeper node-active service",
 				 CLI_PGDATA_USAGE,
@@ -118,7 +119,7 @@ CommandLine do_service_getpid_commands =
 					 NULL, NULL,
 					 NULL, service_getpid);
 
-CommandLine service_restart_postgres =
+static CommandLine service_restart_postgres =
 	make_command("postgres",
 				 "Restart the pg_autoctl postgres controller service",
 				 CLI_PGDATA_USAGE,
@@ -126,7 +127,7 @@ CommandLine service_restart_postgres =
 				 cli_getopt_pgdata,
 				 cli_do_service_restart_postgres);
 
-CommandLine service_restart_listener =
+static CommandLine service_restart_listener =
 	make_command("listener",
 				 "Restart the pg_autoctl monitor listener service",
 				 CLI_PGDATA_USAGE,
@@ -134,7 +135,7 @@ CommandLine service_restart_listener =
 				 cli_getopt_pgdata,
 				 cli_do_service_restart_listener);
 
-CommandLine service_restart_node_active =
+static CommandLine service_restart_node_active =
 	make_command("node-active",
 				 "Restart the pg_autoctl keeper node-active service",
 				 CLI_PGDATA_USAGE,
@@ -170,7 +171,7 @@ CommandLine do_service_commands =
 					 NULL, service);
 
 
-CommandLine service_postgres_ctl_on =
+static CommandLine service_postgres_ctl_on =
 	make_command("on",
 				 "Signal pg_autoctl postgres service to ensure Postgres is running",
 				 CLI_PGDATA_USAGE,
@@ -179,7 +180,7 @@ CommandLine service_postgres_ctl_on =
 				 cli_do_service_postgresctl_on);
 
 
-CommandLine service_postgres_ctl_off =
+static CommandLine service_postgres_ctl_off =
 	make_command("off",
 				 "Signal pg_autoctl postgres service to ensure Postgres is stopped",
 				 CLI_PGDATA_USAGE,

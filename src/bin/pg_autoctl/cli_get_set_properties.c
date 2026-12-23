@@ -33,7 +33,7 @@ static bool set_formation_number_sync_standbys(Monitor *monitor,
 											   int groupId,
 											   int numberSyncStandbys);
 
-CommandLine get_node_replication_quorum =
+static CommandLine get_node_replication_quorum =
 	make_command("replication-quorum",
 				 "get replication-quorum property from the monitor",
 				 " [ --pgdata ] [ --json ] [ --formation ] [ --name ]",
@@ -44,7 +44,7 @@ CommandLine get_node_replication_quorum =
 				 cli_get_name_getopts,
 				 cli_get_node_replication_quorum);
 
-CommandLine get_node_candidate_priority =
+static CommandLine get_node_candidate_priority =
 	make_command("candidate-priority",
 				 "get candidate property from the monitor",
 				 " [ --pgdata ] [ --json ] [ --formation ] [ --name ]",
@@ -55,7 +55,7 @@ CommandLine get_node_candidate_priority =
 				 cli_get_name_getopts,
 				 cli_get_node_candidate_priority);
 
-CommandLine get_node_region =
+static CommandLine get_node_region =
 	make_command("region",
 				 "get region property from the monitor",
 				 " [ --pgdata ] [ --json ] [ --formation ] [ --name ]",
@@ -180,7 +180,7 @@ static CommandLine *set_node_subcommands[] = {
 	NULL
 };
 
-CommandLine set_node_command =
+static CommandLine set_node_command =
 	make_command_set("node",
 					 "set a node property on the monitor",
 					 NULL, NULL, NULL,

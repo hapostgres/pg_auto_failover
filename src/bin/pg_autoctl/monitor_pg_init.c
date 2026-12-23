@@ -35,7 +35,7 @@
  * Default settings for PostgreSQL instance when running the pg_auto_failover
  * monitor.
  */
-GUC monitor_default_settings[] = {
+static GUC monitor_default_settings[] = {
 	{ "shared_preload_libraries", "'pgautofailover'" },
 	{ "cluster_name", "'pg_auto_failover monitor'" },
 	{ "listen_addresses", "'*'" },

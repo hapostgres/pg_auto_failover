@@ -48,7 +48,7 @@ char *tmux_banner[] = {
 TmuxOptions tmuxOptions = { 0 };
 TmuxNodeArray tmuxNodeArray = { 0 };
 
-char *xdg[][3] = {
+static char *xdg[][3] = {
 	{ "XDG_DATA_HOME", "share" },
 	{ "XDG_CONFIG_HOME", "config" },
 	{ "XDG_RUNTIME_DIR", "run" },

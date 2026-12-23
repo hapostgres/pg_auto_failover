@@ -43,7 +43,7 @@
 #include "watch.h"
 #include "watch_colspecs.h"
 
-volatile sig_atomic_t window_size_changed = 0;      /* SIGWINCH */
+static volatile sig_atomic_t window_size_changed = 0;      /* SIGWINCH */
 
 static bool cli_watch_update_from_monitor(WatchContext *context);
 static bool cli_watch_process_keys(WatchContext *context);
