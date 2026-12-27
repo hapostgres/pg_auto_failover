@@ -138,6 +138,7 @@ sequence
 |---|---|
 | `sql <svc> { SQL }` | Run SQL on service, capture output |
 | `expect { text }` | Substring-match last `sql` output |
+| `expect { }` | The last `sql` output must be empty |
 | `expect { { row } { row } }` | Tuple form: match `psql --tuples-only --no-align` rows |
 | `expect error [SQLSTATE]` | Assert previous `sql` raised a SQL error |
 

@@ -70,8 +70,10 @@ step test_004_verify_data {
 }
 
 step test_005_logging_of_passwords {
-    logs node2 not contains "monitor_password"
-    logs node2 not contains "streaming_password"
+    logs node1 not contains "pg-hba-check"
+    logs node1 not contains "pg-replication"
+    logs node2 not contains "pg-hba-check"
+    logs node2 not contains "pg-replication"
     logs node2 contains "monitor-password ****"
     logs node2 contains "replication-password ****"
 }
