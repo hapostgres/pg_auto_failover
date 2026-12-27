@@ -69,25 +69,17 @@ CommandLine fetch_systemid_command =
 				 "| --path <dir> "
 				 "[--upstream <conninfo> | --host <host> [--port <port>] "
 				 "[--user <name>]] [--force]",
-				 "  --pgdata    this instance's own data root (defaults to "
-				 "PGDATA)\n"
-				 "  --config  where the config file itself lives "
-				 "(defaults to\n"
-				 "              <pgdata>/pg_walserver.ini, or "
-				 "PG_WALSERVER_CONFIG_FILE)\n"
-				 "  --cluster   the cluster name to fetch for (looked up in "
-				 "the config file)\n"
-				 "  --path      the cluster's own directory (overrides the "
-				 "cluster's own \"path\")\n"
-				 "  --upstream  a libpq connection string to connect with "
-				 "(overrides the\n"
-				 "              cluster's own \"upstream\")\n"
-				 "  --host / --port / --user  further override individual "
-				 "connection\n"
-				 "              parameters (default port: 5432, default "
-				 "user: " PG_AUTOCTL_REPLICA_USERNAME ")\n"
-													  "  --force     overwrite an already-recorded, different "
-													  "system identifier\n",
+				 "  --pgdata    data directory (default: PGDATA)\n"
+				 "  --config    config file (default: <pgdata>/pg_walserver.ini)\n"
+				 "  --cluster   cluster name\n"
+				 "  --path      cluster directory (overrides its \"path\")\n"
+				 "  --upstream  upstream connection string\n"
+				 "  --host      upstream host\n"
+				 "  --port      upstream port (default: 5432)\n"
+				 "  --user      upstream user (default: "
+				 PG_AUTOCTL_REPLICA_USERNAME
+				 ")\n"
+				 "  --force     overwrite a different system identifier\n",
 				 cli_fetch_systemid_getopt, cli_fetch_systemid_command_run);
 
 

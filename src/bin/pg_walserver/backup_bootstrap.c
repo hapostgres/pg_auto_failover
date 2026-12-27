@@ -75,7 +75,7 @@ bootstrap_child_main(const WsCluster *cluster)
 	 * own "pgrep -f '^pg_walserver ... serve$'") stays byte-for-byte
 	 * identical to the parent's, which "serve" is not -- exactly the same
 	 * reason receivewal.c's own receivewal worker children (via a fresh execv()) and
-	 * cli_internal.c's own entry point end up with a distinct process
+	 * cli_internal_service.c's own entry point end up with a distinct process
 	 * title. This one has no execv() to do that for free, so it sets its
 	 * own title explicitly, the instant it exists.
 	 */

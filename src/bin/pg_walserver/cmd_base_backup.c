@@ -717,14 +717,6 @@ cmd_base_backup(int sock, const WsCluster *cluster,
 
 	collect_options(options, nOptions, &opts);
 
-	if (opts.sendWal)
-	{
-		ws_send_error_response(sock, "0A000",
-							   "WAL-inclusive BASE_BACKUP is not supported "
-							   "yet -- retry with pg_basebackup's -X none");
-		return;
-	}
-
 	char manifestPath[MAXPGPATH] = { 0 };
 
 	if (opts.manifestRequested)
@@ -870,8 +862,16 @@ cmd_base_backup(int sock, const WsCluster *cluster,
 	 */
 	static const char *excludeNames[] = { "backup_manifest" };
 
+	/*
+	 * The stored backup was taken with --wal-method=stream and so has the WAL
+	 * it needs in pg_wal: that is what a client asking for WAL (-X fetch)
+	 * gets. Otherwise, like Postgres, we send pg_wal empty: a client running
+	 * its own WAL streaming writes those same files, and fails if the tar
+	 * does too.
+	 */
 	if (!tar_stream_directory(basebackupDir, tar_chunk_cb, &ctx,
-							  excludeNames, 1) || !ctx.ok)
+							  excludeNames, 1,
+							  opts.sendWal ? NULL : "pg_wal") || !ctx.ok)
 	{
 		log_error("Failed to stream base backup tar contents from \"%s\"",
 				  basebackupDir);

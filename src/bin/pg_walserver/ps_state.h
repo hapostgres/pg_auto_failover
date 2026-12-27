@@ -70,7 +70,7 @@ typedef struct WsPsReceivewalEntry
 	 * The receivewal worker's own last-observed (lsn, timeline), relayed
 	 * through wal_dir_scan.h's "<path>/receivewal-progress" file (written by
 	 * the worker's own pgaf_wal_progress_hook/pgaf_wal_segment_closed_hook
-	 * callbacks, cli_internal.c) and folded in here by accept_loop.c's own
+	 * callbacks, cli_internal_service.c) and folded in here by accept_loop.c's own
 	 * refresh_ps_state() tick. lsn[0] == '\0' means "no reading yet" (the
 	 * worker has never ticked, or isn't running) -- display-only, NOT a
 	 * safe resume/replay position, see wal_dir_scan.h's own comment.

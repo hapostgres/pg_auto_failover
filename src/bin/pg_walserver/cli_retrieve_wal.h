@@ -1,21 +1,22 @@
 /*
- * src/bin/pg_walserver/cli_restore_wal.h
- *   `pg_walserver restore-wal <filename> <destination-path>`: meant to be
+ * src/bin/pg_walserver/cli_retrieve_wal.h
+ *   `pg_walserver retrieve-wal <filename> <destination-path>`: meant to be
  *   run as (part of) a Postgres restore_command, e.g.:
  *
- *     restore_command = 'pg_walserver restore-wal %f %p --cluster mycluster \
+ *     restore_command = 'pg_walserver retrieve-wal %f %p --cluster mycluster \
  *                         --host archive.example.com --user archiver_repl'
  *
- *   Named "restore-wal", not the bare "restore", for the same reason the
- *   push side is "archive-wal", not "archive": `pg_walserver` already has
- *   a separate `basebackup` sub-command, so an unqualified "archive"/
- *   "restore" verb would leave it ambiguous whether it might also cover
- *   base backups -- exactly the ambiguity pgBackRest
+ *   Named "retrieve-wal" because it only gets one file and hands it to
+ *   PostgreSQL, which does the restoring; "retrieve" is the verb the
+ *   PostgreSQL documentation uses for restore_command. The "-wal" suffix,
+ *   here as in "archive-wal", keeps the command apart from `basebackup`:
+ *   an unqualified verb would leave it ambiguous whether it also covers
+ *   base backups -- the ambiguity pgBackRest
  *   (`archive-push`/`archive-get` vs. `backup`/`restore`), Barman
  *   (`barman-wal-archive`/`barman-wal-restore` vs. `backup`/`restore`), and
  *   WAL-G (`wal-push`/`wal-fetch` vs. `backup-push`/`backup-fetch`) each
- *   deliberately avoid by giving their WAL-only archive_command/
- *   restore_command hooks a distinct, WAL-qualified name; PostgreSQL's own
+ *   avoid by giving their WAL-only archive_command/restore_command hooks a
+ *   distinct, WAL-qualified name; PostgreSQL's own
  *   documentation literally titles this feature "Setting Up WAL
  *   Archiving," so "-wal" matches this project's own vocabulary, not an
  *   invented one.
@@ -42,7 +43,7 @@
  *
  *   Deliberately does NOT reuse cli_upstream.c's cli_resolve_upstream(),
  *   for the exact same reason cli_archive.c does not (see its own header
- *   comment): `restore-wal`, like `archive-wal`, connects to pg_walserver's
+ *   comment): `retrieve-wal`, like `archive-wal`, connects to pg_walserver's
  *   own replication-protocol server, not out to a Postgres primary the way
  *   fetch-systemid/basebackup/setup do, so it has no "cluster's own upstream"
  *   to resolve at all -- only where pg_walserver itself is, the shared
@@ -53,8 +54,8 @@
  *
  */
 
-#ifndef WS_CLI_RESTORE_WAL_H
-#define WS_CLI_RESTORE_WAL_H
+#ifndef WS_CLI_RETRIEVE_WAL_H
+#define WS_CLI_RETRIEVE_WAL_H
 
 #include <stdbool.h>
 
@@ -65,14 +66,14 @@
 #include "cli_wal_target.h"
 
 /*
- * ws_restore_fetch_file fetches filename (the "%f" argument) from the
+ * ws_retrieve_fetch_file fetches filename (the "%f" argument) from the
  * pg_walserver described by target and writes it to outputPath (the "%p"
  * argument). Returns true on success (the caller exits 0), false with an
  * error already logged to stderr otherwise (the caller exits nonzero).
  */
-bool ws_restore_fetch_file(const WsWalServerTarget *target,
-						   const char *filename, const char *outputPath);
+bool ws_retrieve_fetch_file(const WsWalServerTarget *target,
+							const char *filename, const char *outputPath);
 
-extern CommandLine restore_command;
+extern CommandLine retrieve_wal_command;
 
-#endif /* WS_CLI_RESTORE_WAL_H */
+#endif /* WS_CLI_RETRIEVE_WAL_H */

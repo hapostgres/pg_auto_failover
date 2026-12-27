@@ -107,28 +107,22 @@ CommandLine list_clusters_command =
 	make_command("clusters",
 				 "List every cluster, its backup/receivewal status, and the "
 				 "WAL range it covers",
-				 "--pgdata <path> [--config <path>] [--cluster <name>]",
-				 "  --pgdata    this instance's own data root (defaults to "
-				 "PGDATA)\n"
-				 "  --config  where the config file itself lives "
-				 "(defaults to\n"
-				 "              <pgdata>/pg_walserver.ini, or "
-				 "PG_WALSERVER_CONFIG_FILE)\n"
-				 "  --cluster   limit output to a single cluster\n",
+				 "--pgdata <path> [--config <path>] [--cluster <name>] [--json]",
+				 "  --pgdata   data directory (default: PGDATA)\n"
+				 "  --config   config file (default: <pgdata>/pg_walserver.ini)\n"
+				 "  --cluster  only show this cluster\n"
+				 "  --json     output in JSON format\n",
 				 cli_list_clusters_getopt, cli_list_clusters_command_run);
 
 CommandLine list_backups_command =
 	make_command("backups",
 				 "List base backups per cluster (label, size, which is "
 				 ".latest)",
-				 "--pgdata <path> [--config <path>] [--cluster <name>]",
-				 "  --pgdata    this instance's own data root (defaults to "
-				 "PGDATA)\n"
-				 "  --config  where the config file itself lives "
-				 "(defaults to\n"
-				 "              <pgdata>/pg_walserver.ini, or "
-				 "PG_WALSERVER_CONFIG_FILE)\n"
-				 "  --cluster   limit output to a single cluster\n",
+				 "--pgdata <path> [--config <path>] [--cluster <name>] [--json]",
+				 "  --pgdata   data directory (default: PGDATA)\n"
+				 "  --config   config file (default: <pgdata>/pg_walserver.ini)\n"
+				 "  --cluster  only show this cluster\n"
+				 "  --json     output in JSON format\n",
 				 cli_list_clusters_getopt, cli_list_backups_command_run);
 
 CommandLine list_wal_command =
@@ -136,17 +130,12 @@ CommandLine list_wal_command =
 				 "List WAL cache aggregate stats per cluster, or every "
 				 "file with --segments",
 				 "--pgdata <path> [--config <path>] [--cluster <name>] "
-				 "[--segments]",
-				 "  --pgdata    this instance's own data root (defaults to "
-				 "PGDATA)\n"
-				 "  --config  where the config file itself lives "
-				 "(defaults to\n"
-				 "              <pgdata>/pg_walserver.ini, or "
-				 "PG_WALSERVER_CONFIG_FILE)\n"
-				 "  --cluster   limit output to a single cluster\n"
-				 "  --segments  list every individual WAL/.history/.backup "
-				 "file instead\n"
-				 "              of the default aggregate stats\n",
+				 "[--segments] [--json]",
+				 "  --pgdata    data directory (default: PGDATA)\n"
+				 "  --config    config file (default: <pgdata>/pg_walserver.ini)\n"
+				 "  --cluster   only show this cluster\n"
+				 "  --segments  list each file instead of totals\n"
+				 "  --json      output in JSON format\n",
 				 cli_list_wal_getopt, cli_list_wal_command_run);
 
 static CommandLine *list_subcommands[] = {
@@ -333,7 +322,7 @@ ws_list_clusters_report(const char *pgdata, const char *configFile,
 		return false;
 	}
 
-	if (clusterCount == 0)
+	if (clusterCount == 0 && !wsOutputJSON)
 	{
 		char configPath[MAXPGPATH] = { 0 };
 
@@ -343,11 +332,17 @@ ws_list_clusters_report(const char *pgdata, const char *configFile,
 		return true;
 	}
 
-	fformat(stdout, "%-20s %-8s %-10s %-8s %-22s %-22s\n",
-			"CLUSTER", "BACKUP", "RECEIVEWAL", "WORKER", "WAL START", "WAL END");
-	fformat(stdout, "%-20s %-8s %-10s %-8s %-22s %-22s\n",
-			"--------------------", "--------", "----------", "--------",
-			"----------------------", "----------------------");
+	JSON_Value *js = json_value_init_array();
+	JSON_Array *jsArray = json_value_get_array(js);
+
+	if (!wsOutputJSON)
+	{
+		fformat(stdout, "%-20s %-8s %-10s %-8s %-22s %-22s\n",
+				"CLUSTER", "BACKUP", "RECEIVEWAL", "WORKER", "WAL START", "WAL END");
+		fformat(stdout, "%-20s %-8s %-10s %-8s %-22s %-22s\n",
+				"--------------------", "--------", "----------", "--------",
+				"----------------------", "----------------------");
+	}
 
 	for (int i = 0; i < clusterCount; i++)
 	{
@@ -405,6 +400,31 @@ ws_list_clusters_report(const char *pgdata, const char *configFile,
 			strlcpy(endLsn, entry.lsn, sizeof(endLsn));
 		}
 
+		if (wsOutputJSON)
+		{
+			JSON_Value *jsItem = json_value_init_object();
+			JSON_Object *item = json_value_get_object(jsItem);
+
+			json_object_set_string(item, "cluster", cluster->key);
+			json_object_set_boolean(item, "backup", haveBackup);
+			json_object_set_string(item, "receivewal",
+								   cluster->receivewalPull ? "pull" : "none");
+
+			if (cluster->receivewalPull && known)
+			{
+				json_object_set_boolean(item, "worker_running", running);
+			}
+			else
+			{
+				json_object_set_null(item, "worker_running");
+			}
+
+			ws_json_set_string(item, "wal_start", startLsn);
+			ws_json_set_string(item, "wal_end", endLsn);
+			json_array_append_value(jsArray, jsItem);
+			continue;
+		}
+
 		fformat(stdout, "%-20s %-8s %-10s %-8s %-22s %-22s\n",
 				cluster->key, haveBackup ? "yes" : "no",
 				cluster->receivewalPull ? "pull" : "none", receivewalStr,
@@ -412,6 +432,15 @@ ws_list_clusters_report(const char *pgdata, const char *configFile,
 	}
 
 	clusters_free(clusters);
+
+	if (wsOutputJSON)
+	{
+		ws_print_json(js);
+	}
+	else
+	{
+		json_value_free(js);
+	}
 
 	return true;
 }
@@ -433,11 +462,17 @@ ws_list_backups_report(const char *pgdata, const char *configFile,
 		return false;
 	}
 
-	fformat(stdout, "%-20s %-28s %-22s %-10s %s\n",
-			"CLUSTER", "LABEL", "TAKEN AT", "SIZE", "LATEST");
-	fformat(stdout, "%-20s %-28s %-22s %-10s %s\n",
-			"--------------------", "----------------------------",
-			"----------------------", "----------", "------");
+	JSON_Value *js = json_value_init_array();
+	JSON_Array *jsArray = json_value_get_array(js);
+
+	if (!wsOutputJSON)
+	{
+		fformat(stdout, "%-20s %-28s %-22s %-10s %s\n",
+				"CLUSTER", "LABEL", "TAKEN AT", "SIZE", "LATEST");
+		fformat(stdout, "%-20s %-28s %-22s %-10s %s\n",
+				"--------------------", "----------------------------",
+				"----------------------", "----------", "------");
+	}
 
 	for (int i = 0; i < clusterCount; i++)
 	{
@@ -467,6 +502,22 @@ ws_list_backups_report(const char *pgdata, const char *configFile,
 			char takenAt[32] = { 0 };
 			char size[32] = { 0 };
 
+			if (wsOutputJSON)
+			{
+				JSON_Value *jsItem = json_value_init_object();
+				JSON_Object *item = json_value_get_object(jsItem);
+
+				json_object_set_string(item, "cluster", cluster->key);
+				json_object_set_string(item, "label", backups[b].label);
+				ws_json_set_time(item, "taken_at", backups[b].takenAt);
+				json_object_set_number(item, "size_bytes",
+									   (double) directory_size(backups[b].dirPath));
+				json_object_set_boolean(item, "latest",
+										streq(backups[b].label, latestLabel));
+				json_array_append_value(jsArray, jsItem);
+				continue;
+			}
+
 			format_utc(backups[b].takenAt, takenAt, sizeof(takenAt));
 			pretty_print_bytes(size, sizeof(size), directory_size(backups[b].dirPath));
 
@@ -479,6 +530,15 @@ ws_list_backups_report(const char *pgdata, const char *configFile,
 	}
 
 	clusters_free(clusters);
+
+	if (wsOutputJSON)
+	{
+		ws_print_json(js);
+	}
+	else
+	{
+		json_value_free(js);
+	}
 
 	return true;
 }
@@ -510,7 +570,7 @@ typedef struct WsWalStats
  */
 static bool
 scan_wal_dir(const WsCluster *cluster, WsWalStats *stats, bool printSegments,
-			 const char *clusterKey)
+			 const char *clusterKey, JSON_Array *jsArray)
 {
 	memset(stats, 0, sizeof(WsWalStats));
 
@@ -597,6 +657,20 @@ scan_wal_dir(const WsCluster *cluster, WsWalStats *stats, bool printSegments,
 				kind == WS_WAL_FILE_PARTIAL ? "partial" :
 				kind == WS_WAL_FILE_BACKUP ? "backup" : "history";
 
+			if (wsOutputJSON)
+			{
+				JSON_Value *jsItem = json_value_init_object();
+				JSON_Object *item = json_value_get_object(jsItem);
+
+				json_object_set_string(item, "cluster", clusterKey);
+				json_object_set_string(item, "file", entry->d_name);
+				json_object_set_string(item, "kind", kindStr);
+				json_object_set_number(item, "size_bytes", (double) size);
+				ws_json_set_time(item, "modified_at", st.st_mtime);
+				json_array_append_value(jsArray, jsItem);
+				continue;
+			}
+
 			char sizeStr[32] = { 0 };
 			char mtimeStr[32] = { 0 };
 
@@ -636,7 +710,10 @@ ws_list_wal_report(const char *pgdata, const char *configFile,
 		return false;
 	}
 
-	if (segments)
+	JSON_Value *js = json_value_init_array();
+	JSON_Array *jsArray = json_value_get_array(js);
+
+	if (segments && !wsOutputJSON)
 	{
 		fformat(stdout, "%-20s %-28s %-9s %-10s %s\n",
 				"CLUSTER", "FILE", "KIND", "SIZE", "MODIFIED");
@@ -658,13 +735,27 @@ ws_list_wal_report(const char *pgdata, const char *configFile,
 
 		WsWalStats stats = { 0 };
 
-		if (!scan_wal_dir(cluster, &stats, segments, cluster->key))
+		if (!scan_wal_dir(cluster, &stats, segments, cluster->key, jsArray))
 		{
 			log_warn("Could not read WAL directory for cluster \"%s\"", cluster->key);
 			continue;
 		}
 
-		if (!segments)
+		if (!segments && wsOutputJSON)
+		{
+			JSON_Value *jsItem = json_value_init_object();
+			JSON_Object *item = json_value_get_object(jsItem);
+
+			json_object_set_string(item, "cluster", cluster->key);
+			json_object_set_number(item, "segments", stats.segments);
+			json_object_set_number(item, "partials", stats.partials);
+			json_object_set_number(item, "size_bytes", (double) stats.totalBytes);
+			ws_json_set_string(item, "oldest", stats.oldest);
+			ws_json_set_string(item, "newest", stats.newest);
+			json_object_set_number(item, "history", stats.history);
+			json_array_append_value(jsArray, jsItem);
+		}
+		else if (!segments)
 		{
 			char sizeStr[32] = { 0 };
 
@@ -689,6 +780,15 @@ ws_list_wal_report(const char *pgdata, const char *configFile,
 
 	clusters_free(clusters);
 
+	if (wsOutputJSON)
+	{
+		ws_print_json(js);
+	}
+	else
+	{
+		json_value_free(js);
+	}
+
 	return true;
 }
 
@@ -703,6 +803,7 @@ static char listCluster[NAMEDATALEN + 16] = { 0 };
 static bool listWalSegments = false;
 
 static struct option listClustersLongOptions[] = {
+	{ "json", no_argument, NULL, 'J' },
 	{ "pgdata", required_argument, NULL, 'D' },
 	{ "config", required_argument, NULL, 'f' },
 	{ "cluster", required_argument, NULL, 'c' },
@@ -721,9 +822,11 @@ cli_list_clusters_getopt(int argc, char **argv)
 	listConfigFile[0] = '\0';
 	listCluster[0] = '\0';
 
+	wsOutputJSON = false;
+
 	int c;
 
-	while ((c = getopt_long(argc, argv, "D:f:c:", listClustersLongOptions,
+	while ((c = getopt_long(argc, argv, "D:f:c:J", listClustersLongOptions,
 							NULL)) != -1)
 	{
 		switch (c)
@@ -743,6 +846,12 @@ cli_list_clusters_getopt(int argc, char **argv)
 			case 'c':
 			{
 				strlcpy(listCluster, optarg, sizeof(listCluster));
+				break;
+			}
+
+			case 'J':
+			{
+				wsOutputJSON = true;
 				break;
 			}
 
@@ -789,6 +898,7 @@ cli_list_backups_command_run(int argc, char **argv)
 
 
 static struct option listWalLongOptions[] = {
+	{ "json", no_argument, NULL, 'J' },
 	{ "pgdata", required_argument, NULL, 'D' },
 	{ "config", required_argument, NULL, 'f' },
 	{ "cluster", required_argument, NULL, 'c' },
@@ -809,9 +919,11 @@ cli_list_wal_getopt(int argc, char **argv)
 	listCluster[0] = '\0';
 	listWalSegments = false;
 
+	wsOutputJSON = false;
+
 	int c;
 
-	while ((c = getopt_long(argc, argv, "D:f:c:s", listWalLongOptions,
+	while ((c = getopt_long(argc, argv, "D:f:c:sJ", listWalLongOptions,
 							NULL)) != -1)
 	{
 		switch (c)
@@ -837,6 +949,12 @@ cli_list_wal_getopt(int argc, char **argv)
 			case 's':
 			{
 				listWalSegments = true;
+				break;
+			}
+
+			case 'J':
+			{
+				wsOutputJSON = true;
 				break;
 			}
 

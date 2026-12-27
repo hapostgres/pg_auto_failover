@@ -348,7 +348,7 @@ wal_position_cache_read(const char *path, uint32_t *timeline,
  * formatted "%X/%08X" by the caller -- this file has no reason to depend on
  * <access/xlogdefs.h>/XLogRecPtr) plus the current wall-clock time. Called
  * from the embedded receivewal worker child's own hook callbacks
- * (cli_internal.c), which throttle how often they call this to roughly
+ * (cli_internal_service.c), which throttle how often they call this to roughly
  * once a second; this function itself performs no throttling of its own,
  * just one atomic overwrite (write_file_atomic()) per call. Returns false
  * (and logs nothing -- best-effort, must never crash or stall the

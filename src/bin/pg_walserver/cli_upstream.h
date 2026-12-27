@@ -6,7 +6,7 @@
  *   layering this project's own precedent (`pg_autoctl`'s config-file-vs-
  *   command-line-flag resolution elsewhere in this codebase); this
  *   project's own `pg_walserver archive`/`pg_walserver restore` client
- *   sub-commands (cli_archive.c/cli_restore.c) use the same layering for
+ *   sub-commands (cli_archive.c/cli_retrieve_wal.c) use the same layering for
  *   their own, simpler --cluster/--host/--port/--user set, without needing
  *   this file at all (they connect to pg_walserver itself, not to an
  *   upstream Postgres primary, see cli_archive.c's own header comment). A

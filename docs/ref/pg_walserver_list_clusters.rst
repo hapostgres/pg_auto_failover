@@ -11,7 +11,7 @@ Synopsis
 ::
 
   pg_walserver list clusters --pgdata <path> [--config <path>]
-      [--cluster <name>]
+      [--cluster <name>] [--json]
 
 Lists every cluster configured in the config file: whether it
 has a base backup, its ``receivewal`` setting, whether its embedded
@@ -35,6 +35,10 @@ Options
 --cluster
 
   Limit output to a single cluster.
+
+--json
+
+  Output in JSON format.
 
 Examples
 --------

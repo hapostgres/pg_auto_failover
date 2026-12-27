@@ -10,7 +10,7 @@ Synopsis
 
 ::
 
-  pg_walserver status --pgdata <path> [--config <path>]
+  pg_walserver status --pgdata <path> [--config <path>] [--json]
 
 Prints a short, scannable *process* dashboard, and only that: running
 or not (a real liveness check, not just "the pidfile exists"), pid,
@@ -33,6 +33,10 @@ Options
 
   Where the config file itself lives (defaults to
   ``<pgdata>/pg_walserver.ini``, or ``PG_WALSERVER_CONFIG_FILE``).
+
+--json
+
+  Output in JSON format.
 
 Examples
 --------

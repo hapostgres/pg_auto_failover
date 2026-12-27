@@ -8,9 +8,9 @@
  *   this file's own .c for the exact message sequence, with citations).
  *
  *   MVP scope: a single archive (the base directory itself, no separate
- *   tablespaces), no server-side compression, no WAL-inclusive backup
- *   (`-X none` on the client side) -- each rejected up front with a clean
- *   ErrorResponse rather than silently ignored. A backup manifest IS
+ *   tablespaces), no server-side compression -- rejected up front with a
+ *   clean ErrorResponse rather than silently ignored. WAL is included only
+ *   when asked for (`-X fetch` on the client side). A backup manifest IS
  *   served, but only when one already exists on disk alongside this
  *   backup (written there by the real pg_basebackup run that originally
  *   produced it -- see stream_manifest_as_copy_data()'s own comment in

@@ -17,7 +17,7 @@ pg_walserver - standalone PostgreSQL replication-protocol server
    pg_walserver_basebackup
    pg_walserver_create_cert
    pg_walserver_archive_wal
-   pg_walserver_restore_wal
+   pg_walserver_retrieve_wal
    pg_walserver_archive_cleanup
    pg_walserver_reload
    pg_walserver_stop
@@ -53,10 +53,10 @@ top-level list (the rows without a nested tree of their own below)::
     fetch-systemid   Fetch a cluster's upstream system identifier
     basebackup       Take a base backup of a cluster's upstream
     setup            Configure pg_walserver itself (port, TLS, auth-timeout, HBA)
-  + cluster          Register, drop, enable, list, re-point, or prune the clusters this pg_walserver archives
+  + cluster          Manage the clusters pg_walserver archives
     create-cert      Create a self-signed TLS certificate for --pgdata
     archive-wal      Push one WAL/.backup file into a pg_walserver cluster (archive_command)
-    restore-wal      Fetch one WAL/.backup file from a pg_walserver cluster (restore_command)
+    retrieve-wal     Fetch one WAL/.backup file from a pg_walserver cluster (restore_command)
     archive-cleanup  Remove WAL/base backups this cluster no longer needs to keep (operator/cron-driven, never automatic)
     reload           Ask a running pg_walserver to reload its configuration
     stop             Stop a running pg_walserver cleanly
@@ -148,7 +148,7 @@ Restoring, or building a standby, from the archive
 
 Because ``pg_walserver`` speaks the real protocol, restoring from it uses
 PostgreSQL's own tools directly: ``pg_basebackup`` takes the base backup,
-``restore_command = 'pg_walserver restore-wal ...'`` fetches WAL segments
+``restore_command = 'pg_walserver retrieve-wal ...'`` fetches WAL segments
 during recovery, and a real standby can set ``primary_conninfo`` to
 ``pg_walserver`` itself and stream live changes with no intermediate
 tooling at all.
@@ -402,7 +402,7 @@ real PostgreSQL primary except where noted:
 
   A ``pg_walserver`` extension: fetches one named WAL segment or
   ``.backup``/``.history`` file in a single round trip. Used by
-  ``restore-wal``.
+  ``retrieve-wal``.
 
 ``CHECK_FILE '<name>' <size> crc32c:<hex>``
 
@@ -514,7 +514,7 @@ walkthrough; this is only the shape of it::
   restore$ export PITR_PGDATA=/var/lib/postgres/pitr
   restore$ PGPASSWORD='s3kr3t' pg_basebackup -d "${WALSERVER_PGURI}" -D "${PITR_PGDATA}"
   restore$ cat >> ${PITR_PGDATA}/postgresql.auto.conf <<EOF
-  restore_command = 'PGPASSWORD=s3kr3t pg_walserver restore-wal %f %p --cluster mycluster --host archive --port 6543 --user archiver_repl --sslmode require'
+  restore_command = 'PGPASSWORD=s3kr3t pg_walserver retrieve-wal %f %p --cluster mycluster --host archive --port 6543 --user archiver_repl --sslmode require'
   recovery_target_time = '2026-09-27 11:30:00+00'
   EOF
   restore$ touch ${PITR_PGDATA}/recovery.signal

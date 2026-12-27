@@ -40,7 +40,7 @@
 #
 #      pg_walserver.ini ends up with both a named cluster ("pitr") and a "*"
 #      wildcard mapped at the very same path. The named cluster is what
-#      archive-wal/restore-wal/a hand-written pg_basebackup address
+#      archive-wal/retrieve-wal/a hand-written pg_basebackup address
 #      explicitly; the wildcard is what makes `pg_walserver basebackup`
 #      (role 4 below) and a real standby's walreceiver (which always sends
 #      the literal dbname "replication", see README.md's "Addressing a
@@ -53,7 +53,7 @@
 #      compatibility with the stock tool, the same thing pg_walserver_
 #      standalone.pgaf's own test_006 already proves for a real standby),
 #      then `restore_command` fetching WAL on demand via `pg_walserver
-#      restore-wal`. Recovery target: `recovery_target_name`, not
+#      retrieve-wal`. Recovery target: `recovery_target_name`, not
 #      `recovery_target_time`. A named restore point
 #      (`pg_create_restore_point('pitr_target')`) is created on the primary
 #      right after the "before" row and right before the "after" row, and
@@ -117,7 +117,7 @@
 #             no-op either way, see README.md's "archive push side")
 #   test_002  seed an "after" row and force another WAL switch
 #   test_003  a real pg_basebackup against "server", then real PostgreSQL
-#             recovery (restore_command = pg_walserver restore-wal,
+#             recovery (restore_command = pg_walserver retrieve-wal,
 #             recovery_target_name = the named restore point, promote):
 #             the "before" row is there, the "after" row is not
 #   test_004  `pg_walserver basebackup` against "server" (not a real
@@ -125,6 +125,8 @@
 #             real, continuously-streaming standby (primary_conninfo +
 #             standby.signal) that already has both rows and picks up a
 #             third, live one via genuine streaming replication
+#   test_005  pg_basebackup -X fetch gives a backup that starts on its own;
+#             -X none gives an empty pg_wal
 
 cluster {
     ssl off
@@ -262,7 +264,7 @@ step test_003_pitr_recovers_to_named_restore_point {
     # archive_mode is PGC_POSTMASTER, so turning it off here (before this
     # node's own first start from the base backup) is enough; no reload
     # needed.
-    exec pitr bash -c 'mkdir -p /tmp/pitr-sock && printf "%b\n" "port = 5433" "listen_addresses = \x27\x27" "unix_socket_directories = \x27/tmp/pitr-sock\x27" "archive_mode = off" "restore_command = \x27pg_walserver restore-wal %f %p --cluster pitr --host server --port 6543 --user archiver_repl --sslmode disable\x27" "recovery_target_name = \x27pitr_target\x27" "recovery_target_action = \x27promote\x27" >> /tmp/pitr-data/postgresql.auto.conf && touch /tmp/pitr-data/recovery.signal && (pg_ctl -D /tmp/pitr-data -w -l /tmp/pitr.log start || (cat /tmp/pitr.log; false))'
+    exec pitr bash -c 'mkdir -p /tmp/pitr-sock && printf "%b\n" "port = 5433" "listen_addresses = \x27\x27" "unix_socket_directories = \x27/tmp/pitr-sock\x27" "archive_mode = off" "restore_command = \x27pg_walserver retrieve-wal %f %p --cluster pitr --host server --port 6543 --user archiver_repl --sslmode disable\x27" "recovery_target_name = \x27pitr_target\x27" "recovery_target_action = \x27promote\x27" >> /tmp/pitr-data/postgresql.auto.conf && touch /tmp/pitr-data/recovery.signal && (pg_ctl -D /tmp/pitr-data -w -l /tmp/pitr.log start || (cat /tmp/pitr.log; false))'
 
     # recovery_target_action = promote: once the named restore point is
     # reached, this instance promotes on its own -- no separate manual
@@ -300,7 +302,7 @@ step test_004_secondary_via_pg_walserver_basebackup {
     # also a byte-for-byte copy of pg1's data directory): archive_mode is
     # turned off defensively, even though "sec" itself is never promoted
     # in this spec, so nothing here can ever repeat "pitr"'s own mistake.
-    exec sec bash -c 'mkdir -p /tmp/secondary-sock && printf "%b\n" "port = 5434" "listen_addresses = \x27\x27" "unix_socket_directories = \x27/tmp/secondary-sock\x27" "hot_standby = on" "archive_mode = off" "restore_command = \x27pg_walserver restore-wal %f %p --cluster pitr --host server --port 6543 --user archiver_repl --sslmode disable\x27" "primary_conninfo = \x27host=server port=6543 user=archiver_repl password=wspw dbname=pitr sslmode=disable\x27" >> /tmp/secondary-data/postgresql.auto.conf && touch /tmp/secondary-data/standby.signal && (pg_ctl -D /tmp/secondary-data -w -l /tmp/secondary.log start || (cat /tmp/secondary.log; false))'
+    exec sec bash -c 'mkdir -p /tmp/secondary-sock && printf "%b\n" "port = 5434" "listen_addresses = \x27\x27" "unix_socket_directories = \x27/tmp/secondary-sock\x27" "hot_standby = on" "archive_mode = off" "restore_command = \x27pg_walserver retrieve-wal %f %p --cluster pitr --host server --port 6543 --user archiver_repl --sslmode disable\x27" "primary_conninfo = \x27host=server port=6543 user=archiver_repl password=wspw dbname=pitr sslmode=disable\x27" >> /tmp/secondary-data/postgresql.auto.conf && touch /tmp/secondary-data/standby.signal && (pg_ctl -D /tmp/secondary-data -w -l /tmp/secondary.log start || (cat /tmp/secondary.log; false))'
 
     exec sec bash -c 'psql -h /tmp/secondary-sock -p 5434 -d demo -Atc "SELECT pg_is_in_recovery()" | grep -qx t'
 
@@ -319,8 +321,23 @@ step test_004_secondary_via_pg_walserver_basebackup {
     exec sec bash -c 'for i in $(seq 30); do out=$(psql -h /tmp/secondary-sock -p 5434 -d demo -Atc "SELECT v FROM t WHERE v = '"'"'row-live-on-secondary'"'"'" 2>/dev/null); test "$out" = "row-live-on-secondary" && exit 0; sleep 1; done; cat /tmp/secondary.log; exit 1'
 }
 
+step test_005_self_contained_backup_with_wal_fetch {
+    # -X fetch: the WAL comes inside the backup, so it starts with neither
+    # restore_command nor primary_conninfo. -X none gets an empty pg_wal.
+    # The stored backup predates table t, so only the startup is checked.
+    exec pitr bash -c 'pg_basebackup -w -d "host=server port=6543 dbname=pitr sslmode=disable" -D /tmp/nowal-data -X none --no-manifest'
+    exec pitr bash -c 'n=$(find /tmp/nowal-data/pg_wal -type f | wc -l); test "$n" -eq 0'
+
+    exec pitr bash -c 'pg_basebackup -w -d "host=server port=6543 dbname=pitr sslmode=disable" -D /tmp/fetch-data -X fetch --no-manifest'
+    exec pitr bash -c 'n=$(find /tmp/fetch-data/pg_wal -type f | wc -l); test "$n" -gt 0'
+
+    exec pitr bash -c 'mkdir -p /tmp/fetch-sock && printf "%b\n" "port = 5435" "listen_addresses = \x27\x27" "unix_socket_directories = \x27/tmp/fetch-sock\x27" "archive_mode = off" >> /tmp/fetch-data/postgresql.auto.conf && (pg_ctl -D /tmp/fetch-data -w -l /tmp/fetch.log start || (cat /tmp/fetch.log; false))'
+    exec pitr bash -c 'psql -h /tmp/fetch-sock -p 5435 -d demo -Atc "SELECT pg_is_in_recovery()" | grep -qx f'
+}
+
 sequence
     test_001_seed_before_target_and_archive
     test_002_seed_after_target_and_archive
     test_003_pitr_recovers_to_named_restore_point
     test_004_secondary_via_pg_walserver_basebackup
+    test_005_self_contained_backup_with_wal_fetch

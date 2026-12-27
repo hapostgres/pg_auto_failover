@@ -21,7 +21,7 @@ static void cli_archive_command_run(int argc, char **argv);
 
 
 /*
- * pg_walserver archive <path-to-file> <filename>
+ * pg_walserver archive-wal <path-to-file> <filename>
  *                       --cluster <name> --host <host> [--port <port>]
  *                       [--user <name>] [--sslmode <mode>]
  */
@@ -34,21 +34,13 @@ CommandLine archive_command =
 				 "(archive_command)",
 				 "<path-to-file> <filename> --cluster <name> --host <host> "
 				 "[--port <port>] [--user <name>] [--sslmode <mode>]",
-				 "  --cluster   the cluster to archive into (sent as "
-				 "dbname)\n"
-				 "  --host      the pg_walserver host to connect to\n"
-				 "  --port      the pg_walserver port to connect to "
-				 "(default: 6543)\n"
-				 "  --user      role name (default: " PG_AUTOCTL_REPLICA_USERNAME ")\n"
-																				  "  --sslmode   libpq sslmode (default: libpq's own "
-																				  "default, \"prefer\")\n"
-																				  "\n"
-																				  "  Meant to be used as (part of) a Postgres "
-																				  "archive_command, e.g.:\n"
-																				  "    archive_command = 'pg_walserver archive-wal %%p "
-																				  "%%f --cluster mycluster \\\n"
-																				  "                       --host archive.example.com "
-																				  "--user archiver_repl'\n",
+				 "  --cluster  cluster to archive into\n"
+				 "  --host     pg_walserver host\n"
+				 "  --port     pg_walserver port (default: 6543)\n"
+				 "  --user     role name (default: "
+				 PG_AUTOCTL_REPLICA_USERNAME
+				 ")\n"
+				 "  --sslmode  libpq sslmode (default: prefer)\n",
 				 cli_archive_getopt, cli_archive_command_run);
 
 

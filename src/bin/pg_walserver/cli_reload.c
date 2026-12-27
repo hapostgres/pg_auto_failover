@@ -41,11 +41,7 @@ CommandLine reload_command =
 	make_command("reload",
 				 "Ask a running pg_walserver to reload its configuration",
 				 "--pgdata <path>",
-				 "  --pgdata    this instance's own top-level storage root "
-				 "(defaults to\n"
-				 "              PGDATA); sends SIGHUP to the pid recorded "
-				 "in\n"
-				 "              \"<pgdata>/pg_walserver.pid\"\n",
+				 "  --pgdata  data directory (default: PGDATA)\n",
 				 cli_reload_getopt, cli_reload_run);
 
 
@@ -88,7 +84,7 @@ cli_reload_getopt(int argc, char **argv)
  * cli_reload_run sends SIGHUP to the "pg_walserver serve" instance whose
  * pid is recorded in <pgdata>/pg_walserver.pid -- the exact same shape as
  * "pg_ctl reload". Follows pg_autoctl's own reload precedent (cli_common.c's
- * cli_pg_autoctl_reload(), cli_service.c's cli_service_reload()): SIGHUP is
+ * cli_pg_autoctl_reload(), cli_internal_service.c's cli_internal_service_reload()): SIGHUP is
  * ignored in THIS process first, before sending it on, because a freshly
  * exec'd one-shot command like this one installs no SIGHUP handler of its
  * own, and can end up reusing the pid of a just-exited process -- the

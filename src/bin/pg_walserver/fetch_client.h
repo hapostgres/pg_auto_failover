@@ -13,8 +13,8 @@
  *   pg_autoctl's own convention of keeping domain-specific protocol clients
  *   (monitor.c, etc.) in the binary that owns the protocol, not in common/.
  *
- *   Its current, real caller is `pg_walserver restore-wal`
- *   (cli_restore_wal.c), used as a standalone deployment's own
+ *   Its current, real caller is `pg_walserver retrieve-wal`
+ *   (cli_retrieve_wal.c), used as a standalone deployment's own
  *   restore_command.
  *
  * Licensed under the PostgreSQL License.

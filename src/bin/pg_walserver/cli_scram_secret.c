@@ -41,11 +41,9 @@ CommandLine scram_secret_command =
 	make_command("scram-secret",
 				 "Print one pg_walserver_passwd line for a user",
 				 "[--user <name>]  (password read from PGPASSWORD)",
-				 "  --user      role name (default: " PG_AUTOCTL_REPLICA_USERNAME ")\n"
-																				  "\n"
-																				  "  The password is read from the PGPASSWORD environment "
-																				  "variable, never\n"
-																				  "  from the command line.\n",
+				 "  --user  role name (default: "
+				 PG_AUTOCTL_REPLICA_USERNAME
+				 ")\n",
 				 cli_scram_secret_getopt, cli_scram_secret_run);
 
 

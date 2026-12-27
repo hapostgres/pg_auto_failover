@@ -41,11 +41,7 @@ CommandLine stop_command =
 	make_command("stop",
 				 "Stop a running pg_walserver cleanly",
 				 "--pgdata <path>",
-				 "  --pgdata    this instance's own top-level storage root "
-				 "(defaults to\n"
-				 "              PGDATA); sends SIGTERM to the pid recorded "
-				 "in\n"
-				 "              \"<pgdata>/pg_walserver.pid\"\n",
+				 "  --pgdata  data directory (default: PGDATA)\n",
 				 cli_stop_getopt, cli_stop_run);
 
 

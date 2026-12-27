@@ -128,79 +128,21 @@ CommandLine cluster_register_command =
 		"[--user <name>]] [--hostname <fqdn>] "
 		"[--receivewal pull|none | --no-receivewal] "
 		"[--ssl-self-signed] [--force]",
-		"  <name>      the cluster's own name, given positionally "
-		"(never a flag)\n"
-		"  --pgdata    this instance's own data root (defaults to "
-		"PGDATA)\n"
-		"  --config  where the config file itself lives, "
-		"independent of\n"
-		"              --pgdata (defaults to "
-		"<pgdata>/pg_walserver.ini, or\n"
-		"              PG_WALSERVER_CONFIG_FILE)\n"
-		"  --path      the cluster's own directory, created if "
-		"missing; defaults\n"
-		"              to <pgdata>/<name>\n"
-		"  --pguri     a libpq connection string, written into the "
-		"cluster's own\n"
-		"              \"upstream\" property\n"
-		"  --host / --port / --user  further override individual "
-		"connection\n"
-		"              parameters (default port: 5432, default "
-		"user: " PG_AUTOCTL_REPLICA_USERNAME ")\n"
-											 "  --hostname  the cluster's own TLS SNI hostname, written "
-											 "into its\n"
-											 "              \"hostname\" property -- the only way a "
-											 "real physical\n"
-											 "              standby can address this cluster by name "
-											 "once more than\n"
-											 "              one exists (dbname alone cannot, see "
-											 "README.md's\n"
-											 "              \"Addressing a cluster beyond dbname: TLS SNI\" "
-											 "section); creates a\n"
-											 "              self-signed certificate for\n"
-											 "              --pgdata automatically, the moment a "
-											 "second cluster is\n"
-											 "              added, if none exists yet (or right away "
-											 "with\n"
-											 "              --ssl-self-signed, below)\n"
-											 "  --receivewal pull  write \"receivewal = pull\" into the "
-											 "cluster's own section\n"
-											 "              (the default now, even with no --receivewal "
-											 "flag at all):\n"
-											 "              the next \"pg_walserver serve\" forks a "
-											 "supervised child\n"
-											 "              running the embedded pg_receivewal "
-											 "worker against\n"
-											 "              this cluster's own \"upstream\" (receivewal.c)"
-											 " -- see README.md's\n"
-											 "              \"The embedded receivewal worker\" section\n"
-											 "  --receivewal none / --no-receivewal  opt this cluster out of "
-											 "the embedded\n"
-											 "              receivewal worker (push-only, archive_command-only)"
-											 "\n"
-											 "  --ssl-self-signed  create a self-signed certificate "
-											 "for --pgdata right\n"
-											 "              away, whether or not this is the only "
-											 "cluster -- skips a\n"
-											 "              separate \"pg_walserver create-cert\" call "
-											 "entirely; an\n"
-											 "              already-existing certificate is left "
-											 "untouched\n"
-											 "  --force     change an already-existing cluster's path, "
-											 "or overwrite an\n"
-											 "              already-recorded, different system "
-											 "identifier\n"
-											 "\n"
-											 "Reloads an already-running \"pg_walserver serve\" for this "
-											 "--pgdata, if one is\n"
-											 "running, so it picks up this cluster immediately; with none "
-											 "running, the\n"
-											 "config just written takes effect the next time \"serve\" "
-											 "starts. Either\n"
-											 "way, \"serve\" itself takes this cluster's first base backup "
-											 "automatically\n"
-											 "if it doesn't have one yet -- \"cluster register\" never "
-											 "takes one itself.\n",
+		"  <name>             cluster name\n"
+		"  --pgdata           data directory (default: PGDATA)\n"
+		"  --config           config file (default: <pgdata>/pg_walserver.ini)\n"
+		"  --path             cluster directory (default: <pgdata>/<name>)\n"
+		"  --pguri            upstream connection string\n"
+		"  --host             upstream host\n"
+		"  --port             upstream port (default: 5432)\n"
+		"  --user             upstream user (default: "
+		PG_AUTOCTL_REPLICA_USERNAME
+		")\n"
+		"  --hostname         TLS SNI hostname of the cluster\n"
+		"  --receivewal       pull (default) or none\n"
+		"  --no-receivewal    same as --receivewal none\n"
+		"  --ssl-self-signed  create a self-signed certificate now\n"
+		"  --force            allow changing path or system identifier\n",
 		cli_cluster_register_getopt, cli_cluster_register_command_run);
 
 CommandLine cluster_drop_command =
@@ -208,90 +150,31 @@ CommandLine cluster_drop_command =
 				 "Drop (disable) one cluster, or fully remove it with "
 				 "--purge",
 				 "<name> --pgdata <path> [--config <path>] [--purge]",
-				 "  <name>      the cluster's own name, given positionally "
-				 "(never a flag)\n"
-				 "  --pgdata    this instance's own data root (defaults to "
-				 "PGDATA)\n"
-				 "  --config  where the config file itself lives "
-				 "(defaults to\n"
-				 "              <pgdata>/pg_walserver.ini, or "
-				 "PG_WALSERVER_CONFIG_FILE)\n"
-				 "  --purge     also remove the registration and the "
-				 "cluster's own on-disk\n"
-				 "              data (every base backup and WAL segment "
-				 "it holds) -- without\n"
-				 "              it, the cluster is only marked disabled: "
-				 "its embedded\n"
-				 "              receivewal worker is stopped, it refuses "
-				 "every connection\n"
-				 "              and command (basebackup, fetch-systemid, "
-				 "set-upstream,\n"
-				 "              CHECK_FILE/ARCHIVE_FILE/archive-wal/"
-				 "restore-wal), and its\n"
-				 "              own data is left in place -- see \"cluster "
-				 "list --disabled\"\n"
-				 "              to find it again, \"cluster enable\" to "
-				 "bring it back, or\n"
-				 "              \"cluster prune\" to remove every dropped "
-				 "cluster at once\n",
+				 "  <name>    cluster name\n"
+				 "  --pgdata  data directory (default: PGDATA)\n"
+				 "  --config  config file (default: <pgdata>/pg_walserver.ini)\n"
+				 "  --purge   also remove registration and data\n",
 				 cli_cluster_drop_getopt, cli_cluster_drop_command_run);
 
 CommandLine cluster_enable_command =
 	make_command("enable",
 				 "Bring a dropped (disabled) cluster back",
 				 "<name> --pgdata <path> [--config <path>]",
-				 "  <name>      the cluster's own name, given positionally "
-				 "(never a flag)\n"
-				 "  --pgdata    this instance's own data root (defaults to "
-				 "PGDATA)\n"
-				 "  --config  where the config file itself lives "
-				 "(defaults to\n"
-				 "              <pgdata>/pg_walserver.ini, or "
-				 "PG_WALSERVER_CONFIG_FILE)\n"
-				 "\n"
-				 "The symmetric counterpart to \"cluster drop\" (without "
-				 "--purge): clears\n"
-				 "the cluster's own \"disabled\" property, nothing else -- "
-				 "its own \"path\"/\n"
-				 "\"upstream\"/\"hostname\" are already on file, so, "
-				 "unlike re-running\n"
-				 "\"cluster register\" to the same end, no connection "
-				 "URI needs to be\n"
-				 "re-supplied. Reloads an already-running \"pg_walserver "
-				 "serve\" for the\n"
-				 "same --pgdata immediately afterward, so its embedded "
-				 "receivewal worker\n"
-				 "(if \"receivewal = pull\") starts again right away. A "
-				 "cluster that was\n"
-				 "already active is a safe no-op.\n",
+				 "  <name>    cluster name\n"
+				 "  --pgdata  data directory (default: PGDATA)\n"
+				 "  --config  config file (default: <pgdata>/pg_walserver.ini)\n",
 				 cli_cluster_enable_getopt, cli_cluster_enable_command_run);
 
 CommandLine cluster_list_command =
 	make_command("list",
 				 "List every cluster this pg_walserver has registered",
 				 "[--pgdata <path> | --config <path>] [--upstream] "
-				 "[--disabled]",
-				 "  --pgdata    this instance's own data root (defaults to "
-				 "PGDATA)\n"
-				 "  --config  where the config file itself lives; either "
-				 "this or\n"
-				 "              --pgdata is enough (defaults to "
-				 "<pgdata>/pg_walserver.ini,\n"
-				 "              or PG_WALSERVER_CONFIG_FILE)\n"
-				 "  --upstream  also print each cluster's own upstream "
-				 "connection\n"
-				 "              string, pivoted into one block per "
-				 "cluster instead of\n"
-				 "              a table column (skipped by default -- "
-				 "these are often\n"
-				 "              too wide for a readable row)\n"
-				 "  --disabled  list dropped (disabled) clusters instead "
-				 "of active ones\n"
-				 "              -- \"cluster drop\" (without --purge) "
-				 "marks a cluster\n"
-				 "              this way rather than removing it; see "
-				 "\"cluster prune\"\n"
-				 "              to remove every one of them at once\n",
+				 "[--disabled] [--json]",
+				 "  --pgdata    data directory (default: PGDATA)\n"
+				 "  --config    config file (default: <pgdata>/pg_walserver.ini)\n"
+				 "  --upstream  also show upstream connection strings\n"
+				 "  --disabled  list dropped clusters instead\n"
+				 "  --json      output in JSON format\n",
 				 cli_cluster_list_getopt, cli_cluster_list_command_run);
 
 CommandLine cluster_prune_command =
@@ -299,21 +182,8 @@ CommandLine cluster_prune_command =
 				 "Remove every dropped (disabled) cluster's registration "
 				 "and on-disk data",
 				 "[--pgdata <path> | --config <path>]",
-				 "  --pgdata    this instance's own data root. Either "
-				 "this or --config\n"
-				 "              is enough\n"
-				 "  --config  where the config file itself lives "
-				 "(defaults to\n"
-				 "              <pgdata>/pg_walserver.ini, or "
-				 "PG_WALSERVER_CONFIG_FILE)\n"
-				 "\n"
-				 "The bulk equivalent of \"cluster drop --purge <name>\" "
-				 "run once per\n"
-				 "cluster \"cluster list --disabled\" shows -- every "
-				 "dropped cluster's own\n"
-				 "registration and on-disk data (every base backup and "
-				 "WAL segment it\n"
-				 "holds) is removed. Never touches an active cluster.\n",
+				 "  --pgdata  data directory (default: PGDATA)\n"
+				 "  --config  config file (default: <pgdata>/pg_walserver.ini)\n",
 				 cli_cluster_prune_getopt, cli_cluster_prune_command_run);
 
 CommandLine cluster_set_upstream_command =
@@ -322,30 +192,11 @@ CommandLine cluster_set_upstream_command =
 				 "(e.g. after a failover)",
 				 "<name> --pgdata <path> [--config <path>] "
 				 "--pguri <conninfo> [--force-basebackup]",
-				 "  <name>      the cluster's own name, given positionally "
-				 "(never a flag)\n"
-				 "  --pgdata    this instance's own data root (defaults to "
-				 "PGDATA)\n"
-				 "  --config  where the config file itself lives "
-				 "(defaults to\n"
-				 "              <pgdata>/pg_walserver.ini, or "
-				 "PG_WALSERVER_CONFIG_FILE)\n"
-				 "  --pguri     the new libpq connection string, replacing "
-				 "the cluster's\n"
-				 "              own \"upstream\" property\n"
-				 "  --force-basebackup  also take a fresh base backup "
-				 "against the new\n"
-				 "              upstream right away, rather than waiting "
-				 "for the next\n"
-				 "              scheduled \"pg_walserver basebackup\"\n"
-				 "\n"
-				 "Reloads an already-running \"pg_walserver serve\" for "
-				 "this --pgdata, if\n"
-				 "one is running: its own reconciliation already detects "
-				 "the \"upstream\"\n"
-				 "change and restarts this cluster's embedded receivewal "
-				 "worker against\n"
-				 "the new one -- no separate step needed to \"move\" it.\n",
+				 "  <name>              cluster name\n"
+				 "  --pgdata            data directory (default: PGDATA)\n"
+				 "  --config            config file (default: <pgdata>/pg_walserver.ini)\n"
+				 "  --pguri             new upstream connection string\n"
+				 "  --force-basebackup  also take a new base backup now\n",
 				 cli_cluster_set_upstream_getopt,
 				 cli_cluster_set_upstream_command_run);
 
@@ -361,8 +212,7 @@ static CommandLine *cluster_subcommands[] = {
 
 CommandLine cluster_commands =
 	make_command_set("cluster",
-					 "Register, drop, enable, list, re-point, or prune "
-					 "the clusters this pg_walserver archives",
+					 "Manage the clusters pg_walserver archives",
 					 NULL, NULL, NULL, cluster_subcommands);
 
 
@@ -1159,6 +1009,41 @@ ws_cluster_list_run(const char *pgdata, const char *configFile,
 		}
 	}
 
+	if (wsOutputJSON)
+	{
+		JSON_Value *js = json_value_init_array();
+		JSON_Array *jsArray = json_value_get_array(js);
+
+		for (int i = 0; i < clusterCount; i++)
+		{
+			if (clusters[i].disabled != showDisabled)
+			{
+				continue;
+			}
+
+			JSON_Value *jsItem = json_value_init_object();
+			JSON_Object *item = json_value_get_object(jsItem);
+
+			json_object_set_string(item, "cluster", clusters[i].key);
+			json_object_set_string(item, "receivewal",
+								   clusters[i].receivewalPull ? "pull" : "none");
+			ws_json_set_string(item, "hostname", clusters[i].hostname);
+			json_object_set_string(item, "path", clusters[i].path);
+			json_object_set_boolean(item, "disabled", clusters[i].disabled);
+
+			if (showUpstream)
+			{
+				ws_json_set_string(item, "upstream", clusters[i].upstream);
+			}
+
+			json_array_append_value(jsArray, jsItem);
+		}
+
+		ws_print_json(js);
+		clusters_free(clusters);
+		return true;
+	}
+
 	if (matching == 0)
 	{
 		if (showDisabled)
@@ -1776,6 +1661,7 @@ static bool clusterListShowUpstream = false;
 static bool clusterListShowDisabled = false;
 
 static struct option clusterListLongOptions[] = {
+	{ "json", no_argument, NULL, 'J' },
 	{ "pgdata", required_argument, NULL, 'D' },
 	{ "config", required_argument, NULL, 'f' },
 	{ "upstream", no_argument, NULL, 'u' },
@@ -1797,9 +1683,11 @@ cli_cluster_list_getopt(int argc, char **argv)
 	clusterListShowDisabled = false;
 	ws_prefill_pgdata_from_env(clusterListPgdata);
 
+	wsOutputJSON = false;
+
 	int c;
 
-	while ((c = getopt_long(argc, argv, "D:f:ux", clusterListLongOptions,
+	while ((c = getopt_long(argc, argv, "D:f:uxJ", clusterListLongOptions,
 							NULL)) != -1)
 	{
 		switch (c)
@@ -1826,6 +1714,12 @@ cli_cluster_list_getopt(int argc, char **argv)
 			case 'x':
 			{
 				clusterListShowDisabled = true;
+				break;
+			}
+
+			case 'J':
+			{
+				wsOutputJSON = true;
 				break;
 			}
 

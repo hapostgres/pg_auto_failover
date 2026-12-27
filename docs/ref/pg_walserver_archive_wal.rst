@@ -101,6 +101,6 @@ See Also
 --------
 
 * :ref:`pg_walserver`
-* :ref:`pg_walserver_restore_wal`
+* :ref:`pg_walserver_retrieve_wal`
 * :ref:`pg_walserver_archive_cleanup`
 * :ref:`pg_walserver_basebackup`

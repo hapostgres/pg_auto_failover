@@ -34,6 +34,16 @@ Options
   ``<pgdata>/pg_walserver_hba.conf`` are read from under it. Refuses to start
   without it unless ``--insecure`` is given.
 
+--config
+
+  The config file mapping each cluster key (an opaque string;
+  pg_auto_failover's own convention is ``<formation>/<group>``) to its
+  storage path. Defaults to ``<pgdata>/pg_walserver.ini``, or the
+  ``PG_WALSERVER_CONFIG_FILE`` environment variable. It is independent
+  of ``--pgdata``, so that a Debian-style deployment can keep config
+  under ``/etc/pg_walserver/`` and data under
+  ``/var/lib/pg_walserver/``.
+
 --insecure
 
   Accept any ``dbname`` with no authentication whatsoever, without
@@ -84,7 +94,7 @@ PGDATA
 PGPASSWORD
 
   The password ``pg_walserver scram-secret`` builds a verifier from, and
-  the password used by ``archive-wal``/``restore-wal`` when connecting.
+  the password used by ``archive-wal``/``retrieve-wal`` when connecting.
 
 A complete standalone example
 ------------------------------
@@ -234,7 +244,7 @@ Restoring with point-in-time recovery
 
 Take a real ``pg_basebackup`` against ``pg_walserver``, using the
 ``postgres://`` URI style and one env var naming it, then use
-``restore-wal`` as ``restore_command``::
+``retrieve-wal`` as ``restore_command``::
 
   restore$ export WALSERVER_PGURI='postgres://archiver_repl@archive:6543/mycluster?sslmode=require'
   restore$ export PITR_PGDATA=/var/lib/postgres/pitr
@@ -250,14 +260,14 @@ Take a real ``pg_basebackup`` against ``pg_walserver``, using the
   pg_basebackup: renaming backup_manifest.tmp to backup_manifest
   pg_basebackup: base backup completed
   restore$ cat >> ${PITR_PGDATA}/postgresql.auto.conf <<EOF
-  restore_command = 'PGPASSWORD=s3kr3t pg_walserver restore-wal %f %p --cluster mycluster --host archive --port 6543 --user archiver_repl --sslmode require'
+  restore_command = 'PGPASSWORD=s3kr3t pg_walserver retrieve-wal %f %p --cluster mycluster --host archive --port 6543 --user archiver_repl --sslmode require'
   recovery_target_time = '2026-09-27 11:30:00+00'
   EOF
   restore$ touch ${PITR_PGDATA}/recovery.signal
   restore$ pg_ctl -D "${PITR_PGDATA}" start
 
 PostgreSQL replays WAL from the base backup's own start position, fetching
-each missing segment via ``restore-wal``, until it reaches
+each missing segment via ``retrieve-wal``, until it reaches
 ``recovery_target_time`` and promotes. A raw ``FETCH_FILE`` via ``psql``,
 or any other replication-protocol client, also works for a one-off fetch::
 

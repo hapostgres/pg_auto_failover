@@ -132,7 +132,7 @@ typedef struct WsCluster
 	                                     * refuses every connection routed to
 	                                     * it (CHECK_FILE/ARCHIVE_FILE/
 	                                     * START_REPLICATION/archive-wal/
-	                                     * restore-wal alike), and cli_
+	                                     * retrieve-wal alike), and cli_
 	                                     * resolve_upstream() (cli_upstream.c)
 	                                     * refuses it for basebackup/fetch-
 	                                     * systemid/set-upstream. "cluster

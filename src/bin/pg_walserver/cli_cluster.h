@@ -13,7 +13,7 @@
  *   non-option argument), never a "--cluster" flag -- "cluster register
  *   mycluster ..." reads the way an operator says it out loud, and this
  *   project already gives a positional name to other resources it names
- *   elsewhere (`pg_walserver restore-wal <filename> <destination-path>`).
+ *   elsewhere (`pg_walserver retrieve-wal <filename> <destination-path>`).
  *
  * Licensed under the PostgreSQL License.
  *

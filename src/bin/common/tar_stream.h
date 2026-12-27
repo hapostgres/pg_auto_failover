@@ -12,10 +12,9 @@
  *   already-complete, static backup directory (produced by a real
  *   pg_basebackup run against a live server -- see the "Base backup
  *   generation" milestone, not yet implemented), so none of basebackup.c's
- *   live-PGDATA special-casing (skipping pg_wal/pg_stat_tmp/postmaster
- *   files, injecting a synthesized backup_label, tracking WAL positions
- *   mid-walk) applies -- the directory is tarred up exactly as it sits on
- *   disk.
+ *   live-PGDATA special-casing (skipping pg_stat_tmp/postmaster files,
+ *   injecting a synthesized backup_label, tracking WAL positions mid-walk)
+ *   applies. What to leave out is the caller's choice.
  *
  * Licensed under the PostgreSQL License.
  *
@@ -36,6 +35,6 @@ typedef bool (*TarChunkCallback) (void *context, const char *data, size_t len);
 
 bool tar_stream_directory(const char *rootDir, TarChunkCallback callback,
 						  void *context, const char **excludeNames,
-						  int excludeCount);
+						  int excludeCount, const char *emptyDirName);
 
 #endif /* WS_TAR_STREAM_H */

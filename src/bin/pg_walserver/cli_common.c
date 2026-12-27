@@ -9,6 +9,8 @@
 #include "postgres_fe.h"
 
 #include "cli_common.h"
+#include "file_utils.h"
+#include "system_utils.h"
 #include "env_utils.h"
 
 /*
@@ -33,4 +35,45 @@ ws_prefill_pgdata_from_env(char *pgdata)
 	{
 		(void) get_env_copy("PGDATA", pgdata, MAXPGPATH);
 	}
+}
+
+
+bool wsOutputJSON = false;
+
+
+/* ws_print_json pretty prints js to stdout, then frees it */
+void
+ws_print_json(JSON_Value *js)
+{
+	char *serialized = json_serialize_to_string_pretty(js);
+
+	fformat(stdout, "%s\n", serialized);
+
+	json_free_serialized_string(serialized);
+	json_value_free(js);
+}
+
+
+/* a missing value (empty or "-") is JSON null */
+void
+ws_json_set_string(JSON_Object *object, const char *name, const char *value)
+{
+	if (value == NULL || value[0] == '\0' || strcmp(value, "-") == 0)
+	{
+		json_object_set_null(object, name);
+	}
+	else
+	{
+		json_object_set_string(object, name, value);
+	}
+}
+
+
+void
+ws_json_set_time(JSON_Object *object, const char *name, time_t t)
+{
+	char buffer[32] = { 0 };
+
+	format_utc(t, buffer, sizeof(buffer));
+	ws_json_set_string(object, name, buffer);
 }

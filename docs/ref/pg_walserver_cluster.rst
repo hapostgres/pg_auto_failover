@@ -3,7 +3,7 @@
 pg_walserver cluster
 =====================
 
-pg_walserver cluster - Register, drop, enable, list, re-point, or prune the clusters a pg_walserver archives
+pg_walserver cluster - Manage the clusters pg_walserver archives
 
 Synopsis
 --------
@@ -21,7 +21,7 @@ Synopsis
   pg_walserver cluster enable <name> --pgdata <path> [--config <path>]
 
   pg_walserver cluster list [--pgdata <path> | --config <path>]
-      [--upstream] [--disabled]
+      [--upstream] [--disabled] [--json]
 
   pg_walserver cluster set-upstream <name> --pgdata <path>
       [--config <path>] --pguri <conninfo> [--force-basebackup]
@@ -230,6 +230,10 @@ Options
   List dropped (disabled) clusters instead of active ones -- see
   ``cluster drop`` and ``cluster prune`` below.
 
+--json
+
+  Output in JSON format.
+
 pg_walserver cluster set-upstream
 ------------------------------------
 
@@ -292,7 +296,7 @@ WAL segment it holds) orphaned -- nothing left in the file to point
 receivewal worker (if any) is stopped, and it refuses every command and
 connection aimed at it -- ``basebackup``, ``fetch-systemid``,
 ``set-upstream``, and, over the wire, CHECK_FILE/ARCHIVE_FILE/
-START_REPLICATION/``archive-wal``/``restore-wal`` alike. Reloads an
+START_REPLICATION/``archive-wal``/``retrieve-wal`` alike. Reloads an
 already-running ``pg_walserver serve`` for the same ``--pgdata``, if
 there is one, so this takes effect immediately. Running it again on an
 already-disabled cluster is a safe no-op. ``cluster enable``, below,

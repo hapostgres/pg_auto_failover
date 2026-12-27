@@ -10,7 +10,7 @@ Synopsis
 
 ::
 
-  pg_walserver ls --pgdata <path> [--config <path>] [--all]
+  pg_walserver ls --pgdata <path> [--config <path>] [--all] [--json]
 
 Prints one row per configured cluster: how many base backups it holds
 and their combined real size on disk, how many WAL segments it has
@@ -50,6 +50,10 @@ Options
 
   List the config/credential/certificate files instead of the
   per-cluster storage summary.
+
+--json
+
+  Output in JSON format.
 
 Examples
 --------

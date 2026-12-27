@@ -10,7 +10,7 @@ Synopsis
 
 ::
 
-  pg_walserver ps --pgdata <path>
+  pg_walserver ps --pgdata <path> [--json]
 
 Shows ``serve``'s own process-level status as a small process tree,
 ``pstree``-style: its own pid at the root, one branch per supervised
@@ -27,6 +27,10 @@ Options
 --pgdata
 
   This instance's own top-level storage root. Defaults to ``PGDATA``.
+
+--json
+
+  Output in JSON format.
 
 Examples
 --------

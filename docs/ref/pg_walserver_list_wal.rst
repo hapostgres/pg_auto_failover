@@ -11,7 +11,7 @@ Synopsis
 ::
 
   pg_walserver list wal --pgdata <path> [--config <path>]
-      [--cluster <name>] [--segments]
+      [--cluster <name>] [--segments] [--json]
 
 Prints aggregate WAL cache stats per cluster by default (segment count,
 total bytes, oldest and newest segment, ``.history`` file count), one
@@ -39,6 +39,10 @@ Options
 --segments
 
   List every individual file instead of the default aggregate stats.
+
+--json
+
+  Output in JSON format.
 
 Examples
 --------

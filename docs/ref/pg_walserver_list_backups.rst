@@ -11,7 +11,7 @@ Synopsis
 ::
 
   pg_walserver list backups --pgdata <path> [--config <path>]
-      [--cluster <name>]
+      [--cluster <name>] [--json]
 
 Lists every base backup found under each matching cluster's own
 ``basebackups/`` directory: its label, when it was taken, its size on
@@ -32,6 +32,10 @@ Options
 --cluster
 
   Limit output to a single cluster.
+
+--json
+
+  Output in JSON format.
 
 Examples
 --------

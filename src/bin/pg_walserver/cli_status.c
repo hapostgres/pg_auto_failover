@@ -38,6 +38,7 @@ static char statusPgdata[MAXPGPATH] = { 0 };
 static char statusConfigFile[MAXPGPATH] = { 0 };
 
 static struct option statusLongOptions[] = {
+	{ "json", no_argument, NULL, 'J' },
 	{ "pgdata", required_argument, NULL, 'D' },
 	{ "config", required_argument, NULL, 'f' },
 	{ NULL, 0, NULL, 0 }
@@ -46,14 +47,10 @@ static struct option statusLongOptions[] = {
 CommandLine status_command =
 	make_command("status",
 				 "Show a short pg_walserver status dashboard",
-				 "--pgdata <path> [--config <path>]",
-				 "  --pgdata    this instance's own top-level storage root "
-				 "(defaults to\n"
-				 "              PGDATA)\n"
-				 "  --config  where the config file itself lives "
-				 "(defaults to\n"
-				 "              <pgdata>/pg_walserver.ini, or "
-				 "PG_WALSERVER_CONFIG_FILE)\n",
+				 "--pgdata <path> [--config <path>] [--json]",
+				 "  --pgdata  data directory (default: PGDATA)\n"
+				 "  --config  config file (default: <pgdata>/pg_walserver.ini)\n"
+				 "  --json    output in JSON format\n",
 				 cli_status_getopt, cli_status_command_run);
 
 
@@ -83,6 +80,15 @@ ws_status_report(const char *pgdata, const char *configFile)
 
 	if (!running)
 	{
+		if (wsOutputJSON)
+		{
+			JSON_Value *js = json_value_init_object();
+
+			json_object_set_boolean(json_value_get_object(js), "running", false);
+			ws_print_json(js);
+			return true;
+		}
+
 		fformat(stdout, "pg_walserver: not running (--pgdata \"%s\")\n", pgdata);
 		return true;
 	}
@@ -135,6 +141,25 @@ ws_status_report(const char *pgdata, const char *configFile)
 
 	int bootstrapsPending = haveState ? state.bootstrapCount : 0;
 
+	if (wsOutputJSON)
+	{
+		JSON_Value *js = json_value_init_object();
+		JSON_Object *root = json_value_get_object(js);
+
+		json_object_set_boolean(root, "running", true);
+		json_object_set_number(root, "pid", (int) servePid);
+		ws_json_set_time(root, "started_at", haveState ? state.serveStartedAt : 0);
+		json_object_dotset_number(root, "receivewal_workers.running",
+								  receivewalWorkersRunning);
+		json_object_dotset_number(root, "receivewal_workers.expected",
+								  receivewalPullCount);
+		json_object_set_number(root, "bootstrap_backups_pending", bootstrapsPending);
+
+		ws_print_json(js);
+		clusters_free(clusters);
+		return true;
+	}
+
 	char uptime[32] = { 0 };
 
 	format_elapsed_time(haveState ? state.serveStartedAt : 0, uptime, sizeof(uptime));
@@ -162,9 +187,11 @@ cli_status_getopt(int argc, char **argv)
 	ws_prefill_pgdata_from_env(statusPgdata);
 	statusConfigFile[0] = '\0';
 
+	wsOutputJSON = false;
+
 	int c;
 
-	while ((c = getopt_long(argc, argv, "D:f:", statusLongOptions, NULL)) != -1)
+	while ((c = getopt_long(argc, argv, "D:f:J", statusLongOptions, NULL)) != -1)
 	{
 		switch (c)
 		{
@@ -177,6 +204,12 @@ cli_status_getopt(int argc, char **argv)
 			case 'f':
 			{
 				strlcpy(statusConfigFile, optarg, sizeof(statusConfigFile));
+				break;
+			}
+
+			case 'J':
+			{
+				wsOutputJSON = true;
 				break;
 			}
 

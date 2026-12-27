@@ -4,7 +4,7 @@
  *
  *   Design decision: fork() + execv() of *this same pg_walserver binary*,
  *   re-entering it as "pg_walserver internal service pg-receivewal --cluster
- *   <key> --upstream <conninfo> --path <dir>" (cli_internal.c), never a
+ *   <key> --upstream <conninfo> --path <dir>" (cli_internal_service.c), never a
  *   bare fork() with no exec() and never exec() of a separately-installed
  *   "pg_receivewal" binary. This mirrors pg_autoctl's own long-lived
  *   service pattern exactly (service_postgres_ctl_start(), cli_do_root.c's
@@ -13,7 +13,7 @@
  *   deliberately different lifecycle (see "Supervision shape" below).
  *   fork()+execv() of the running binary, rather than a plain fork(), is
  *   what makes a restarted receivewal worker safe to run as part of a container's
- *   PID 1: cli_internal.c's own header comment has the full rationale
+ *   PID 1: cli_internal_service.c's own header comment has the full rationale
  *   (live-upgrade safety, the same property pg_autoctl's own comment there
  *   documents for itself). pg_receivewal_main() itself (the vendored entry
  *   point, src/bin/common/vendor/pg_receivewal/) still runs in-process
@@ -111,7 +111,7 @@ static bool start_one_receivewal_child(void *context, pid_t *pid);
  * ws_receivewal_start_all forks one supervised receivewal worker child per cluster in
  * clusters[0..clusterCount) with receivewalPull set (clusters.h), each running
  * this same pg_walserver binary re-exec'd into "internal service
- * pg-receivewal" (cli_internal.c), which runs the vendored pg_receivewal
+ * pg-receivewal" (cli_internal_service.c), which runs the vendored pg_receivewal
  * against that cluster's own "upstream", writing straight into that
  * cluster's own "path". A cluster with receivewalPull but no "upstream" is
  * logged and skipped, not a startup failure -- so is a disabled cluster
@@ -195,8 +195,8 @@ ws_receivewal_start_all(const WsCluster *clusters, int clusterCount)
  * comment for why an already-existing slot is success, not an error). A
  * real, permanent slot -- not pg_basebackup's own temporary one -- is
  * what keeps the upstream from recycling a WAL segment this cluster's
- * receivewal worker hasn't fetched yet out from under it; see cli_
- * internal.c's own comment on cli_internal_pg_receivewal_run() for the
+ * receivewal worker hasn't fetched yet out from under it; see
+ * cli_internal_service.c's own comment on cli_internal_service_receivewal_run() for the
  * full rationale (a fresh cluster's very first connection racing the
  * upstream's own checkpoint can otherwise lose a segment permanently).
  * Best-effort only here: a failure is logged and start_one_receivewal_
@@ -564,7 +564,7 @@ void
 ws_receivewal_stop_all(void)
 {
 	/*
-	 * SIGINT, not SIGTERM: cli_internal.c's own pgaf_install_stop_
+	 * SIGINT, not SIGTERM: cli_internal_service.c's own pgaf_install_stop_
 	 * handlers() call (made right after execv(), inside the receivewal worker
 	 * child itself) treats both identically as "stop cleanly", but SIGINT
 	 * is what upstream pg_receivewal itself documents as its own

@@ -67,7 +67,8 @@ typedef struct WsClusterFootprint
 
 /* local helpers */
 static void scan_cluster_footprint(const WsCluster *cluster, WsClusterFootprint *out);
-static void print_config_files_row(const char *label, const char *path);
+static void print_config_files_row(const char *label, const char *path,
+								   JSON_Array *jsArray);
 static void print_config_files(const char *pgdata, const char *configPath);
 
 static int cli_ls_getopt(int argc, char **argv);
@@ -83,6 +84,7 @@ static char lsConfigFile[MAXPGPATH] = { 0 };
 static bool lsIncludeConfigFiles = false;
 
 static struct option lsLongOptions[] = {
+	{ "json", no_argument, NULL, 'J' },
 	{ "pgdata", required_argument, NULL, 'D' },
 	{ "config", required_argument, NULL, 'f' },
 	{ "all", no_argument, NULL, 'a' },
@@ -92,18 +94,11 @@ static struct option lsLongOptions[] = {
 CommandLine ls_command =
 	make_command("ls",
 				 "Per-cluster storage summary: base backups, WAL, disk usage",
-				 "--pgdata <path> [--config <path>] [--all]",
-				 "  --pgdata    this instance's own top-level storage root "
-				 "(defaults to\n"
-				 "              PGDATA)\n"
-				 "  --config    where the config file itself lives "
-				 "(defaults to\n"
-				 "              <pgdata>/pg_walserver.ini, or "
-				 "PG_WALSERVER_CONFIG_FILE)\n"
-				 "  --all, -a   list the config/credential/certificate "
-				 "files instead\n"
-				 "              (rarely change, rarely interesting day "
-				 "to day)\n",
+				 "--pgdata <path> [--config <path>] [--all] [--json]",
+				 "  --pgdata   data directory (default: PGDATA)\n"
+				 "  --config   config file (default: <pgdata>/pg_walserver.ini)\n"
+				 "  --all, -a  list config, credential and certificate files\n"
+				 "  --json     output in JSON format\n",
 				 cli_ls_getopt, cli_ls_command_run);
 
 
@@ -195,10 +190,33 @@ scan_cluster_footprint(const WsCluster *cluster, WsClusterFootprint *out)
  * and every other well-known file, which still always is.
  */
 static void
-print_config_files_row(const char *label, const char *path)
+print_config_files_row(const char *label, const char *path, JSON_Array *jsArray)
 {
 	struct stat st;
 	bool exists = stat(path, &st) == 0;
+
+	if (jsArray != NULL)
+	{
+		JSON_Value *jsItem = json_value_init_object();
+		JSON_Object *item = json_value_get_object(jsItem);
+
+		json_object_set_string(item, "file", label);
+		json_object_set_string(item, "path", path);
+		json_object_set_boolean(item, "exists", exists);
+
+		if (exists)
+		{
+			json_object_set_number(item, "size_bytes", (double) st.st_size);
+		}
+		else
+		{
+			json_object_set_null(item, "size_bytes");
+		}
+
+		ws_json_set_time(item, "modified_at", exists ? st.st_mtime : 0);
+		json_array_append_value(jsArray, jsItem);
+		return;
+	}
 
 	char sizeStr[32] = "-";
 	char mtimeStr[32] = "-";
@@ -225,11 +243,17 @@ print_config_files_row(const char *label, const char *path)
 static void
 print_config_files(const char *pgdata, const char *configPath)
 {
-	fformat(stdout, "%-24s %-7s %-10s %s\n", "FILE", "EXISTS", "SIZE", "MODIFIED");
-	fformat(stdout, "%-24s %-7s %-10s %s\n",
-			"------------------------", "-------", "----------", "--------");
+	JSON_Value *js = json_value_init_array();
+	JSON_Array *jsArray = wsOutputJSON ? json_value_get_array(js) : NULL;
 
-	print_config_files_row("pg_walserver.ini", configPath);
+	if (!wsOutputJSON)
+	{
+		fformat(stdout, "%-24s %-7s %-10s %s\n", "FILE", "EXISTS", "SIZE", "MODIFIED");
+		fformat(stdout, "%-24s %-7s %-10s %s\n",
+				"------------------------", "-------", "----------", "--------");
+	}
+
+	print_config_files_row("pg_walserver.ini", configPath, jsArray);
 
 	for (int i = 0; configFiles[i] != NULL; i++)
 	{
@@ -237,7 +261,16 @@ print_config_files(const char *pgdata, const char *configPath)
 
 		sformat(path, sizeof(path), "%s/%s", pgdata, configFiles[i]);
 
-		print_config_files_row(configFiles[i], path);
+		print_config_files_row(configFiles[i], path, jsArray);
+	}
+
+	if (wsOutputJSON)
+	{
+		ws_print_json(js);
+	}
+	else
+	{
+		json_value_free(js);
 	}
 }
 
@@ -293,7 +326,9 @@ ws_ls_report(const char *pgdata, const char *configFile, bool includeConfigFiles
 	WsCluster *clusters = NULL;
 	int clusterCount = 0;
 
-	if (!clusters_load(clustersPath, &clusters, &clusterCount) || clusterCount == 0)
+	bool loaded = clusters_load(clustersPath, &clusters, &clusterCount);
+
+	if ((!loaded || clusterCount == 0) && !wsOutputJSON)
 	{
 		fformat(stdout, "No clusters configured yet under \"%s\" -- see "
 						"\"pg_walserver cluster register\".\n", clustersPath);
@@ -301,18 +336,42 @@ ws_ls_report(const char *pgdata, const char *configFile, bool includeConfigFiles
 		return true;
 	}
 
-	fformat(stdout, "%-20s %-8s %-12s %-10s %-10s %-11s %s\n",
-			"CLUSTER", "BACKUPS", "BACKUP SIZE", "WAL FILES", "WAL SIZE",
-			"TOTAL SIZE", "LAST BACKUP");
-	fformat(stdout, "%-20s %-8s %-12s %-10s %-10s %-11s %s\n",
-			"--------------------", "--------", "------------", "----------",
-			"----------", "-----------", "-----------");
+	JSON_Value *js = json_value_init_array();
+	JSON_Array *jsArray = json_value_get_array(js);
+
+	if (!wsOutputJSON)
+	{
+		fformat(stdout, "%-20s %-8s %-12s %-10s %-10s %-11s %s\n",
+				"CLUSTER", "BACKUPS", "BACKUP SIZE", "WAL FILES", "WAL SIZE",
+				"TOTAL SIZE", "LAST BACKUP");
+		fformat(stdout, "%-20s %-8s %-12s %-10s %-10s %-11s %s\n",
+				"--------------------", "--------", "------------", "----------",
+				"----------", "-----------", "-----------");
+	}
 
 	for (int i = 0; i < clusterCount; i++)
 	{
 		WsClusterFootprint fp = { 0 };
 
 		scan_cluster_footprint(&clusters[i], &fp);
+
+		if (wsOutputJSON)
+		{
+			JSON_Value *jsItem = json_value_init_object();
+			JSON_Object *item = json_value_get_object(jsItem);
+
+			json_object_set_string(item, "cluster", clusters[i].key);
+			json_object_set_number(item, "backups", fp.backupCount);
+			json_object_set_number(item, "backup_bytes", (double) fp.backupBytes);
+			json_object_set_number(item, "wal_segments", fp.walSegments);
+			json_object_set_number(item, "wal_partials", fp.walPartials);
+			json_object_set_number(item, "wal_bytes", (double) fp.walBytes);
+			json_object_set_number(item, "total_bytes",
+								   (double) (fp.backupBytes + fp.walBytes));
+			ws_json_set_time(item, "last_backup_at", fp.lastBackupAt);
+			json_array_append_value(jsArray, jsItem);
+			continue;
+		}
 
 		char backupSize[32] = { 0 };
 		char walSize[32] = { 0 };
@@ -342,6 +401,14 @@ ws_ls_report(const char *pgdata, const char *configFile, bool includeConfigFiles
 
 	clusters_free(clusters);
 
+	if (wsOutputJSON)
+	{
+		ws_print_json(js);
+		return true;
+	}
+
+	json_value_free(js);
+
 	fformat(stdout, "\n(config/credential/certificate files omitted; "
 					"pass --all to list those instead)\n");
 
@@ -361,9 +428,11 @@ cli_ls_getopt(int argc, char **argv)
 	lsConfigFile[0] = '\0';
 	lsIncludeConfigFiles = false;
 
+	wsOutputJSON = false;
+
 	int c;
 
-	while ((c = getopt_long(argc, argv, "D:f:a", lsLongOptions, NULL)) != -1)
+	while ((c = getopt_long(argc, argv, "D:f:aJ", lsLongOptions, NULL)) != -1)
 	{
 		switch (c)
 		{
@@ -382,6 +451,12 @@ cli_ls_getopt(int argc, char **argv)
 			case 'a':
 			{
 				lsIncludeConfigFiles = true;
+				break;
+			}
+
+			case 'J':
+			{
+				wsOutputJSON = true;
 				break;
 			}
 

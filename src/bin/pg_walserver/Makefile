@@ -31,7 +31,7 @@ LOCAL_SRC = main.c cli_root.c cli_common.c accept_loop.c startup.c auth.c framin
             cli_serve.c cli_scram_secret.c cli_reload.c cli_stop.c \
             cli_upstream.c cli_wal_target.c cli_fetch_systemid.c cli_basebackup.c cli_setup.c \
             cli_cluster.c \
-            cli_create_cert.c cli_archive.c cli_restore_wal.c cli_archive_cleanup.c cli_internal.c \
+            cli_create_cert.c cli_archive.c cli_retrieve_wal.c cli_archive_cleanup.c cli_internal_service.c \
             ps_state.c cli_ps.c cli_ls.c cli_status.c cli_list.c
 
 LOCAL_OBJS = $(patsubst %.c,%.o,$(LOCAL_SRC))

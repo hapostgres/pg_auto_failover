@@ -55,10 +55,10 @@ protocol entirely on its own, driven by a handful of files it reads
 directly off disk (`pg_walserver.ini`, `pg_walserver_hba.conf`,
 `pg_walserver_passwd`, and per-cluster bookkeeping files -- see below). Several of
 its own sub-commands (`setup`, `fetch-systemid`, `basebackup`, `archive-wal`,
-`restore-wal`, `create-cert`; see "New client-side sub-commands" below) can
+`retrieve-wal`, `create-cert`; see "New client-side sub-commands" below) can
 now create and keep those files current, and push/pull WAL, directly from
 the command line -- `docs/ref/pg_walserver.rst`'s own worked example uses
-`setup` (embedded receivewal on by default), `archive-wal`, and `restore-wal`,
+`setup` (embedded receivewal on by default), `archive-wal`, and `retrieve-wal`,
 falling back to `pg_basebackup`/`pg_receivewal`/`psql` by hand only for
 what those don't cover (HBA, the passwd file, a real continuously-streaming
 standby). `pg_walserver` can already be a complete, standalone archiver
@@ -137,7 +137,11 @@ The commands a connected client can issue on a `Query` ('Q') message are:
   CopyOut) vs. the pre-PG15 two-CopyOut-streams shape, picked at compile
   time based on which real PostgreSQL headers this build of `pg_walserver`
   itself was built against (`CBB_USE_ARCHIVE_FRAMING`). See that file's own
-  header comment for the full, wire-traced sequence diagram.
+  header comment for the full, wire-traced sequence diagram. As with a real
+  primary, the WAL is part of the archive only when the client asks for it
+  (`pg_basebackup -X fetch`): those are the segments received when the
+  stored backup was taken. With `-X stream` the client gets them over
+  `START_REPLICATION`, and with `-X none` from `restore_command`.
 - `TIMELINE_HISTORY <tli>` (`cmd_timeline_history.c`) -- returns the
   `<tli>.history` file's content as a single row, exactly as a real
   walsender does.
@@ -210,12 +214,12 @@ Anything else parses to `WS_CMD_UNKNOWN` and gets a clean `ErrorResponse`
 connection remains usable for the next command afterwards
 (`test_004_grammar_edge_cases` in the tap spec exercises exactly this).
 
-### FETCH_FILE's client: `fetch_client.c` and `pg_walserver restore-wal`
+### FETCH_FILE's client: `fetch_client.c` and `pg_walserver retrieve-wal`
 
 `pg_walserver` does not ship a `fetch-file` CLI sub-command at all -- the
 client side of `FETCH_FILE` is a plain function, `ws_fetch_file_client()`
 (`fetch_client.c`/`fetch_client.h`), called directly, in-process, by
-`pg_walserver restore-wal` (`cli_restore_wal.c`), with no
+`pg_walserver retrieve-wal` (`cli_retrieve_wal.c`), with no
 subprocess/`execv()` indirection. It opens a connection via
 `src/bin/common/pgsql.c`'s generic connect/retry facility, runs
 `FETCH_FILE '<name>'` as a simple query via `PQexec()`, and drains the
@@ -227,7 +231,7 @@ speaks, domain-specific logic, not a generic reusable utility, even though
 the connection plumbing underneath it (`pgsql.c`) is.
 
 `ws_fetch_file_client()`'s real, current caller is `pg_walserver
-restore-wal`, a thin wrapper used directly as a standalone deployment's
+retrieve-wal`, a thin wrapper used directly as a standalone deployment's
 own `restore_command`, mirroring `pg_walserver archive-wal`'s own role as
 `archive_command` on the push side (`push_client.c`'s
 `ws_push_file_client()`, same shape). This PR's own test suite (see
@@ -235,7 +239,7 @@ own `restore_command`, mirroring `pg_walserver archive-wal`'s own role as
 `pg_walserver_standalone.pgaf`'s `test_002_fetch_file` drives the
 *server-side* `FETCH_FILE` command directly with a plain
 `psql -c "FETCH_FILE ..."`, never touching this client code, while
-`pg_walserver_archive_command.pgaf` exercises `pg_walserver restore-wal`
+`pg_walserver_archive_command.pgaf` exercises `pg_walserver retrieve-wal`
 itself end to end.
 
 ## Replication slots
@@ -864,7 +868,7 @@ in-process, after a plain `fork()` (`backup_bootstrap.c`'s own
 `ws_backup_bootstrap_start()`) -- deliberately **not** a new hidden
 `internal service basebackup` entry point mirroring the embedded
 receivewal worker's own `fork()`+`execv()`-into-a-hidden-sub-command shape
-(`cli_internal.c`): that shape exists so a *restarted, long-lived* service
+(`cli_internal_service.c`): that shape exists so a *restarted, long-lived* service
 picks up a replaced binary on disk without the supervising `serve` process
 itself needing to restart, a live-upgrade concern that simply does not
 apply to a one-time, transient job that runs once and exits. A plain
@@ -1135,24 +1139,25 @@ like `fetch_client.c`'s own `FETCH_FILE` client, with no
 (`cli_wal_target.h`) mirrors `cli_upstream.h`'s flag *names*
 (`--cluster`/`--host`/`--port`/`--user`) for consistency, but is resolved
 directly by `cli_wal_target_getopt()` (`cli_wal_target.c`) rather than
-through `cli_resolve_upstream()`. `restore-wal` (below) and
+through `cli_resolve_upstream()`. `retrieve-wal` (below) and
 `archive-cleanup` (see "`archive-cleanup`" below) share this exact same
 struct and parser -- `WsArchiveTarget`/`WsRestoreTarget` used to be two
 byte-for-byte-identical structs, one per command, before being folded into
 this one.
 
-### The restore side: `pg_walserver restore-wal`
+### The restore side: `pg_walserver retrieve-wal`
 
-The read-side counterpart, `pg_walserver restore-wal <filename>
+The read-side counterpart, `pg_walserver retrieve-wal <filename>
 <destination-path> --cluster <name> --host <host> [--port <port>] [--user
-<name>] [--sslmode <mode>]` (`cli_restore_wal.c`), is meant to be used
-directly as (part of) a Postgres `restore_command`. Both `archive-wal` and
-`restore-wal` are named with an explicit "-wal" suffix, not the bare
-"archive"/"restore", precisely because `pg_walserver` already has a
-separate `basebackup` sub-command -- see `cli_archive.h`'s own header
-comment for the full naming rationale (shared by both).
+<name>] [--sslmode <mode>]` (`cli_retrieve_wal.c`), is meant to be used
+directly as (part of) a Postgres `restore_command`. `retrieve-wal` only
+gets one file and hands it to PostgreSQL, which does the restoring, and
+"retrieve" is the verb the PostgreSQL documentation uses for
+`restore_command`. Both `archive-wal` and `retrieve-wal` carry a "-wal"
+suffix because `pg_walserver` already has a separate `basebackup`
+sub-command -- see `cli_retrieve_wal.h`'s own header comment.
 
-Unlike `archive-wal`, `restore-wal` implements no protocol of its own: it
+Unlike `archive-wal`, `retrieve-wal` implements no protocol of its own: it
 is a thin CLI wrapper around `fetch_client.c`'s own
 `ws_fetch_file_client()` (see "FETCH_FILE's client" above), which does the
 actual `FETCH_FILE '<name>'` round trip and the same-directory-temp-file-
@@ -1165,9 +1170,9 @@ Exit code matches PostgreSQL's own `restore_command` contract exactly: `0`
 with the file written on success, nonzero with a clean stderr message
 otherwise -- including the ordinary "not found" case recovery hits at the
 end of the available WAL, which this client does not try to distinguish
-from any other failure (see `cli_restore_wal.h`'s own header comment).
+from any other failure (see `cli_retrieve_wal.h`'s own header comment).
 
-`restore-wal` connects to `pg_walserver` itself, exactly like `archive-wal`
+`retrieve-wal` connects to `pg_walserver` itself, exactly like `archive-wal`
 and for the exact same reason (see "Deliberately does **not** reuse
 `cli_upstream.c`'s `cli_resolve_upstream()`" just above) -- it therefore
 does not reuse `cli_upstream.c` either, and shares `cli_archive.h`'s own
@@ -1189,7 +1194,7 @@ own. This section documents the design as built.
 long-lived-service pattern.** Each receivewal worker child is started by forking,
 then `execv()`-ing `pg_walserver` itself, re-entered as the hidden
 `pg_walserver internal service pg-receivewal --cluster <key> --upstream
-<conninfo> --path <dir>` sub-command (`cli_internal.c`), which calls
+<conninfo> --path <dir>` sub-command (`cli_internal_service.c`), which calls
 `pg_receivewal_main()` (the vendored entry point, `src/bin/common/
 vendor/pg_receivewal/pg_receivewal_entry.h` -- see "Vendor relocation"
 below) in-process -- still no real `pg_receivewal` binary needs to be
@@ -1310,7 +1315,7 @@ sends `SIGHUP`, the same shape as `pg_ctl reload` -- exit 0 once the signal
 was delivered, nonzero with a clear error for a missing, stale, or
 unreadable pidfile. It ignores `SIGHUP` in its own, one-shot process first,
 before sending it on, for the same reason `pg_autoctl`'s own
-`cli_pg_autoctl_reload()`/`cli_service_reload()` do (`cli_common.c`): a
+`cli_pg_autoctl_reload()`/`cli_internal_service_reload()` do (`cli_common.c`): a
 freshly exec'd one-shot command installs no `SIGHUP` handler of its own,
 and could in principle reuse the pid of a just-exited process, in which
 case an unhandled `SIGHUP` would terminate it before it ever sends
@@ -1428,7 +1433,7 @@ status-update round: `pgaf_wal_segment_closed_hook(xlogpos, timeline)` the
 moment a WAL segment finishes, and `pgaf_wal_progress_hook(xlogpos,
 timeline)` on every other check-in (far more often, and NOT guaranteed to
 land on a genuine WAL record boundary -- observability only). Both are wired
-up in `cli_internal.c`'s `cli_internal_pg_receivewal_run()` to the same
+up in `cli_internal_service.c`'s `cli_internal_service_receivewal_run()` to the same
 callback, throttled to roughly once a second (matching `refresh_ps_state()`'s
 own cadence).
 
@@ -1569,7 +1574,7 @@ later "archiving PR" that actually wires it into `pg_autoctl`:
   same way a future `pg_autoctl restore command` is expected to call
   `ws_fetch_file_client()` directly, in-process, once that PR's own
   monitor-backed quorum/archiver-node participation exists on top of it --
-  `pg_walserver restore-wal` (see "FETCH_FILE's client" above) already
+  `pg_walserver retrieve-wal` (see "FETCH_FILE's client" above) already
   proves the in-process, no-`execv()` shape works today, standalone.
 - A natural future integration point exists at `pg_autoctl`'s own
   `archiver_confirm.c` (`archiver_confirm_run()`, which currently just
@@ -1707,7 +1712,7 @@ Runs 4/4 green.
 ### Testing the archive push side (tests/tap/specs/pg_walserver_archive_command.pgaf)
 
 A third, separate spec covers `CHECK_FILE`/`ARCHIVE_FILE` and the
-`pg_walserver archive-wal`/`restore-wal`/`create-cert` sub-commands above,
+`pg_walserver archive-wal`/`retrieve-wal`/`create-cert` sub-commands above,
 entirely monitor-independent as the design requires (see "The archive push
 side" above). It configures two clusters: `arch/0`, set up with
 `--no-receivewal` (this spec pushes its own small, deterministic fake "WAL
@@ -1731,7 +1736,7 @@ original bytes on disk untouched) (`test_003`); `create-cert` refuses a
 plain call against the certificate `setup{}` already created automatically
 (`arch/1` being a second named cluster), and `--force` overwrites it
 cleanly, twice, CN reflecting each `--hostname` (`test_004`);
-`pg_walserver restore-wal` fetches the file
+`pg_walserver retrieve-wal` fetches the file
 `test_002` pushed back out, via a real `FETCH_FILE` round trip
 (byte-identical to the original), finally giving `ws_fetch_file_client()`
 (`fetch_client.c`) a real, exercised caller -- restoring a
@@ -1809,7 +1814,7 @@ pulled by `pg_walserver server`'s own embedded receivewal worker (receivewal on 
 default, proven running the whole time via its own process title, the same
 check `pg_walserver_capture.pgaf` already uses); a point-in-time-recovery
 target built with a real, unmodified `pg_basebackup` against `server` plus
-`restore_command = pg_walserver restore-wal`, recovered to a named restore
+`restore_command = pg_walserver retrieve-wal`, recovered to a named restore
 point (`recovery_target_name`, not a timestamp -- this DSL has no
 cross-container value capture, and a restore point's name is the only value
 that needs to cross from the primary's own step to the recovery target's

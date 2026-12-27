@@ -1,7 +1,7 @@
 # CHECK_FILE/ARCHIVE_FILE (the push side, cmd_check_file.c/cmd_archive_file.c)
-# and the `pg_walserver archive-wal`/`pg_walserver restore-wal`/
+# and the `pg_walserver archive-wal`/`pg_walserver retrieve-wal`/
 # `pg_walserver create-cert` client-side sub-commands (cli_archive.c/
-# cli_restore_wal.c/cli_create_cert.c) -- entirely monitor-independent, see
+# cli_retrieve_wal.c/cli_create_cert.c) -- entirely monitor-independent, see
 # README.md's "The archive push side" section for the full design this
 # spec exercises.
 #
@@ -46,7 +46,7 @@
 #             a plain call refuses to replace it (never silently
 #             overwriting an existing certificate); with --force it
 #             overwrites cleanly, twice, CN reflecting each --hostname
-#   test_005  `pg_walserver restore-wal <name> <dest> ...` fetches the file
+#   test_005  `pg_walserver retrieve-wal <name> <dest> ...` fetches the file
 #             test_002 pushed, via a real FETCH_FILE round trip, and writes
 #             it byte-identical to its destination (exit 0); restoring a
 #             name nothing ever archived fails cleanly (nonzero exit)
@@ -206,21 +206,21 @@ step test_004_create_cert_fresh_and_refuse {
     exec node2 bash -c 'openssl x509 -noout -subject -in /tmp/wsarch/server.crt | grep -q other.internal'
 }
 
-step test_005_restore_wal_fetches_a_real_file {
+step test_005_retrieve_wal_fetches_a_real_file {
     # test_002 above archived 000000010000000000000001 (byte-identical to
     # /tmp/seg1.bin); fetch it back with the actual, recommended
     # restore_command client, src/bin/common/fetch_client.c's own
     # ws_fetch_file_client() finally getting exercised through its own
     # sub-command wrapper, not just through a raw "psql -c FETCH_FILE".
     exec node2 bash -c 'rm -f /tmp/restored.bin'
-    exec node2 bash -c 'pg_walserver restore-wal 000000010000000000000001 /tmp/restored.bin --cluster arch/0 --host 127.0.0.1 --port 6547 --user pgautofailover_replicator --sslmode disable > /tmp/restore1.log 2>&1 || (cat /tmp/restore1.log; false)'
+    exec node2 bash -c 'pg_walserver retrieve-wal 000000010000000000000001 /tmp/restored.bin --cluster arch/0 --host 127.0.0.1 --port 6547 --user pgautofailover_replicator --sslmode disable > /tmp/restore1.log 2>&1 || (cat /tmp/restore1.log; false)'
     exec node2 bash -c 'cmp -s /tmp/seg1.bin /tmp/restored.bin || (ls -la /tmp/seg1.bin /tmp/restored.bin; false)'
 
     # a name nothing has ever archived: a clean nonzero exit, the same
     # "not found" outcome a real restore_command hits at the end of
     # recovery -- no partial file left at the destination either.
     exec node2 bash -c 'rm -f /tmp/restored-missing.bin'
-    exec node2 bash -c 'if pg_walserver restore-wal 000000010000000000000098 /tmp/restored-missing.bin --cluster arch/0 --host 127.0.0.1 --port 6547 --user pgautofailover_replicator --sslmode disable > /tmp/restore2.log 2>&1; then cat /tmp/restore2.log; false; fi'
+    exec node2 bash -c 'if pg_walserver retrieve-wal 000000010000000000000098 /tmp/restored-missing.bin --cluster arch/0 --host 127.0.0.1 --port 6547 --user pgautofailover_replicator --sslmode disable > /tmp/restore2.log 2>&1; then cat /tmp/restore2.log; false; fi'
     exec node2 bash -c 'test ! -e /tmp/restored-missing.bin'
 }
 
@@ -285,6 +285,6 @@ sequence
     test_002_archive_pushes_then_matches
     test_003_check_file_differs_is_rejected
     test_004_create_cert_fresh_and_refuse
-    test_005_restore_wal_fetches_a_real_file
+    test_005_retrieve_wal_fetches_a_real_file
     test_006_receivewal_pull_cluster_is_check_file_only
     test_007_archive_pushes_over_real_tls

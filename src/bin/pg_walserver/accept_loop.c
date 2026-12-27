@@ -837,8 +837,8 @@ refresh_ps_state(const WsServerConfig *config, pid_t servePid,
 		/*
 		 * Fold in the receivewal worker's own last-observed (lsn, timeline),
 		 * relayed via its own "<path>/receivewal-progress" file (wal_dir_
-		 * scan.h, written by that worker's own hook callbacks, cli_
-		 * internal.c) -- that worker is a separate fork()+execv()'d
+		 * scan.h, written by that worker's own hook callbacks,
+		 * cli_internal_service.c) -- that worker is a separate fork()+execv()'d
 		 * process, so this file is the only way this tick can see it. A
 		 * missing/unparseable file (worker never ticked yet, or isn't
 		 * running) just leaves dst->lsn empty -- not an error.

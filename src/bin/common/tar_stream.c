@@ -30,6 +30,7 @@ typedef struct TarWalkState
 	bool ok;
 	const char **excludeNames;
 	int excludeCount;
+	const char *emptyDirName;
 } TarWalkState;
 
 
@@ -51,6 +52,25 @@ root_name_excluded(TarWalkState *state, const char *name)
 	}
 
 	return false;
+}
+
+
+/*
+ * in_emptied_directory returns true when relDir is the root-level directory
+ * named by state->emptyDirName, or lives below it.
+ */
+static bool
+in_emptied_directory(TarWalkState *state, const char *relDir)
+{
+	if (state->emptyDirName == NULL)
+	{
+		return false;
+	}
+
+	size_t len = strlen(state->emptyDirName);
+
+	return strncmp(relDir, state->emptyDirName, len) == 0 &&
+		   (relDir[len] == '\0' || relDir[len] == '/');
 }
 
 
@@ -247,6 +267,12 @@ walk_directory(TarWalkState *state, const char *rootDir, const char *relDir)
 			break;
 		}
 
+		/* in the emptied directory, only the sub-directories are sent */
+		if (!S_ISDIR(st.st_mode) && in_emptied_directory(state, relDir))
+		{
+			continue;
+		}
+
 		if (S_ISLNK(st.st_mode))
 		{
 			char linkTarget[MAXPGPATH];
@@ -346,13 +372,18 @@ walk_directory(TarWalkState *state, const char *rootDir, const char *relDir)
  * at rootDir's own top level only (never below it) -- this generic walker
  * has no opinion of its own on what belongs in that list; see e.g.
  * cmd_base_backup.c's own call site for why it excludes "backup_manifest".
+ *
+ * emptyDirName (may be NULL) names a root-level directory that is sent
+ * with its sub-directories and none of its files.
  */
 bool
 tar_stream_directory(const char *rootDir, TarChunkCallback callback,
 					 void *context, const char **excludeNames,
-					 int excludeCount)
+					 int excludeCount, const char *emptyDirName)
 {
-	TarWalkState state = { callback, context, true, excludeNames, excludeCount };
+	TarWalkState state = {
+		callback, context, true, excludeNames, excludeCount, emptyDirName
+	};
 
 	return walk_directory(&state, rootDir, "");
 }

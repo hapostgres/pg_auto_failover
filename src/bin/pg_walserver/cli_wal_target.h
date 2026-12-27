@@ -7,13 +7,13 @@
  *   cli_upstream.h's own header comment for that separate, genuinely
  *   different case -- deliberately not reused here).
  *
- *   `archive-wal`, `restore-wal`, and `archive-cleanup` each connect to
+ *   `archive-wal`, `retrieve-wal`, and `archive-cleanup` each connect to
  *   pg_walserver itself over a plain libpq connection and only ever need
  *   --cluster/--host/--port/--user/--sslmode to do so; WsWalServerTarget
  *   and cli_wal_target_getopt() below are that one shared shape and one
  *   shared parser, previously duplicated byte-for-byte as WsArchiveTarget/
- *   WsRestoreTarget and cli_archive_getopt()/cli_restore_getopt() in
- *   cli_archive.h/cli_restore_wal.h. Each command still owns its own
+ *   WsRestoreTarget and cli_archive_getopt()/cli_retrieve_wal_getopt() in
+ *   cli_archive.h/cli_retrieve_wal.h. Each command still owns its own
  *   distinct positional-argument handling and its own dispatch/run
  *   function; only this flag-parsing plumbing is shared.
  *

@@ -41,7 +41,7 @@ bool wal_position_cache_read(const char *path, uint32_t *timeline,
  * a separate, purely observational LSN cache from "archiver-position"
  * above, written by the embedded receivewal worker's own pgaf_wal_progress_
  * hook/pgaf_wal_segment_closed_hook callbacks (pg_receivewal_entry.h,
- * wired up in cli_internal.c). Deliberately NOT the same file as
+ * wired up in cli_internal_service.c). Deliberately NOT the same file as
  * "archiver-position": pgaf_wal_progress_hook's own xlogpos is raw stream
  * position, not guaranteed to land on a genuine WAL record boundary (see
  * that hook's own comment), so it must never be mistaken for the safe,

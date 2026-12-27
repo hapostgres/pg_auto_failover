@@ -76,6 +76,7 @@ static void cli_ps_command_run(int argc, char **argv);
 static char psPgdata[MAXPGPATH] = { 0 };
 
 static struct option psLongOptions[] = {
+	{ "json", no_argument, NULL, 'J' },
 	{ "pgdata", required_argument, NULL, 'D' },
 	{ NULL, 0, NULL, 0 }
 };
@@ -84,11 +85,69 @@ CommandLine ps_command =
 	make_command("ps",
 				 "Show pg_walserver serve's own process-level status "
 				 "(pid, receivewal workers, bootstrap jobs)",
-				 "--pgdata <path>",
-				 "  --pgdata    this instance's own top-level storage root "
-				 "(defaults to\n"
-				 "              PGDATA)\n",
+				 "--pgdata <path> [--json]",
+				 "  --pgdata  data directory (default: PGDATA)\n"
+				 "  --json    output in JSON format\n",
 				 cli_ps_getopt, cli_ps_command_run);
+
+
+static void
+ws_ps_print_json(pid_t servePid, const WsPsState *state, bool haveState)
+{
+	JSON_Value *js = json_value_init_object();
+	JSON_Object *root = json_value_get_object(js);
+	JSON_Value *jsWorkers = json_value_init_array();
+	JSON_Value *jsBootstraps = json_value_init_array();
+
+	json_object_set_boolean(root, "running", true);
+	json_object_set_number(root, "pid", (int) servePid);
+	ws_json_set_time(root, "started_at", haveState ? state->serveStartedAt : 0);
+
+	for (int i = 0; haveState && i < state->receivewalWorkerCount; i++)
+	{
+		const WsPsReceivewalEntry *c = &state->receivewalWorkers[i];
+		bool running = c->pid > 0 && kill(c->pid, 0) == 0;
+		JSON_Value *jsItem = json_value_init_object();
+		JSON_Object *item = json_value_get_object(jsItem);
+
+		json_object_set_string(item, "cluster", c->clusterKey);
+		json_object_set_number(item, "pid", (int) c->pid);
+		json_object_set_boolean(item, "running", running);
+		ws_json_set_time(item, "started_at", running ? c->startedAt : 0);
+		json_object_set_number(item, "restarts", c->restarts);
+		ws_json_set_string(item, "lsn", c->lsn);
+
+		if (c->lsn[0] != '\0')
+		{
+			json_object_set_number(item, "timeline", c->lsnTimeline);
+		}
+		else
+		{
+			json_object_set_null(item, "timeline");
+		}
+
+		ws_json_set_time(item, "lsn_observed_at", c->lsnObservedAt);
+		json_array_append_value(json_value_get_array(jsWorkers), jsItem);
+	}
+
+	for (int i = 0; haveState && i < state->bootstrapCount; i++)
+	{
+		const WsPsBootstrapEntry *b = &state->bootstraps[i];
+		bool running = b->pid > 0 && kill(b->pid, 0) == 0;
+		JSON_Value *jsItem = json_value_init_object();
+		JSON_Object *item = json_value_get_object(jsItem);
+
+		json_object_set_string(item, "cluster", b->clusterKey);
+		json_object_set_number(item, "pid", (int) b->pid);
+		json_object_set_boolean(item, "running", running);
+		ws_json_set_time(item, "started_at", running ? b->startedAt : 0);
+		json_array_append_value(json_value_get_array(jsBootstraps), jsItem);
+	}
+
+	json_object_set_value(root, "receivewal_workers", jsWorkers);
+	json_object_set_value(root, "bootstraps", jsBootstraps);
+	ws_print_json(js);
+}
 
 
 /*
@@ -115,6 +174,15 @@ ws_ps_report(const char *pgdata)
 
 	if (!read_pidfile(pidfilePath, &servePid))
 	{
+		if (wsOutputJSON)
+		{
+			JSON_Value *js = json_value_init_object();
+
+			json_object_set_boolean(json_value_get_object(js), "running", false);
+			ws_print_json(js);
+			return true;
+		}
+
 		fformat(stdout, "pg_walserver is not running (no pidfile at \"%s\")\n",
 				pidfilePath);
 		return true;
@@ -122,6 +190,12 @@ ws_ps_report(const char *pgdata)
 
 	WsPsState state = { 0 };
 	bool haveState = ws_ps_state_read(pgdata, &state);
+
+	if (wsOutputJSON)
+	{
+		ws_ps_print_json(servePid, &state, haveState);
+		return true;
+	}
 
 	char serveUptime[32] = { 0 };
 
@@ -199,15 +273,23 @@ cli_ps_getopt(int argc, char **argv)
 	optind = 0;
 	ws_prefill_pgdata_from_env(psPgdata);
 
+	wsOutputJSON = false;
+
 	int c;
 
-	while ((c = getopt_long(argc, argv, "D:", psLongOptions, NULL)) != -1)
+	while ((c = getopt_long(argc, argv, "D:J", psLongOptions, NULL)) != -1)
 	{
 		switch (c)
 		{
 			case 'D':
 			{
 				strlcpy(psPgdata, optarg, sizeof(psPgdata));
+				break;
+			}
+
+			case 'J':
+			{
+				wsOutputJSON = true;
 				break;
 			}
 

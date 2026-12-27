@@ -27,12 +27,12 @@
 #include "cli_cluster.h"
 #include "cli_create_cert.h"
 #include "cli_fetch_systemid.h"
-#include "cli_internal.h"
+#include "cli_internal_service.h"
 #include "cli_list.h"
 #include "cli_ls.h"
 #include "cli_ps.h"
 #include "cli_reload.h"
-#include "cli_restore_wal.h"
+#include "cli_retrieve_wal.h"
 #include "cli_root.h"
 #include "cli_scram_secret.h"
 #include "cli_serve.h"
@@ -78,7 +78,7 @@ static CommandLine *root_subcommands[] = {
 	&cluster_commands,
 	&create_cert_command,
 	&archive_command,
-	&restore_command,
+	&retrieve_wal_command,
 	&archive_cleanup_command,
 	&reload_command,
 	&stop_command,
@@ -93,10 +93,5 @@ static CommandLine *root_subcommands[] = {
 
 CommandLine ws_root =
 	make_command_set("pg_walserver",
-					 "The archiver's own replication-protocol server",
-					 "serve ... | scram-secret ... | setup ... | "
-					 "cluster ... | fetch-systemid ... | basebackup ... | "
-					 "create-cert ... | archive-wal ... | restore-wal ... | "
-					 "archive-cleanup ... | reload ... | stop ... | ps ... | "
-					 "ls ... | status ... | list ... | help",
-					 NULL, NULL, root_subcommands);
+					 "Serve WAL and base backups over the replication protocol",
+					 NULL, NULL, NULL, root_subcommands);

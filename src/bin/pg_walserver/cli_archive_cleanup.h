@@ -12,7 +12,7 @@
  *   before the retention cutoff, which stock `pg_archivecleanup` explicitly
  *   does not do (it has no notion of a base backup at all).
  *
- *   Purely local: unlike `archive-wal`/`restore-wal`, this never connects
+ *   Purely local: unlike `archive-wal`/`retrieve-wal`, this never connects
  *   to a running `pg_walserver serve` over the wire (there is no
  *   ARCHIVE_FILE-shaped "delete" wire command, and deleting from a
  *   directory a running server is actively reading/writing needs no
@@ -20,7 +20,7 @@
  *   reads and writes directly) -- it resolves a cluster's own directory the
  *   same way `fetch-systemid`/`basebackup`/`setup` do
  *   (`--pgdata`/`--cluster`/`--path`), not the `WsWalServerTarget`
- *   (`cli_wal_target.h`) `archive-wal`/`restore-wal` use to reach
+ *   (`cli_wal_target.h`) `archive-wal`/`retrieve-wal` use to reach
  *   `pg_walserver` itself -- there is no "pg_walserver instance" to
  *   connect to here at all, only a directory to prune.
  *

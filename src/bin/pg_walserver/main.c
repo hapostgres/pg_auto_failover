@@ -1,8 +1,8 @@
 /*
  * src/bin/pg_walserver/main.c
  *   Entry point for pg_walserver, dispatching to the sub-commands defined
- *   in cli_root.c's CommandLine tree (serve, scram-secret) via this
- *   project's own command-line framework
+ *   in cli_root.c's CommandLine tree via this project's own command-line
+ *   framework
  *   (src/bin/lib/subcommands.c/commandline.h), the same way pgaftest's own
  *   main.c does for a similarly-sized standalone binary.
  *
@@ -61,7 +61,7 @@ main(int argc, char **argv)
 
 	/*
 	 * receivewal.c's own supervised receivewal worker children fork()+execv() this
-	 * same binary (see cli_internal.c's own header comment for why) --
+	 * same binary (see cli_internal_service.c's own header comment for why) --
 	 * they need an absolute, exec()-able path, not whatever relative/bare
 	 * argv[0] the shell happened to invoke us with (e.g. a bare
 	 * "pg_walserver" found via $PATH). Falls back to argv[0] verbatim if

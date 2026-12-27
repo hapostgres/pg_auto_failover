@@ -17,7 +17,7 @@
  *   restore_command hooks a distinct, WAL-qualified name; PostgreSQL's own
  *   documentation literally titles this feature "Setting Up WAL
  *   Archiving," so "-wal" matches this project's own vocabulary, not an
- *   invented one. See cli_restore_wal.h for the read-side counterpart.
+ *   invented one. See cli_retrieve_wal.h for the read-side counterpart.
  *
  *   Implements the two disjoint behaviors README.md's "The archive push
  *   side: CHECK_FILE + ARCHIVE_FILE + pg_walserver archive-wal" section
@@ -67,7 +67,7 @@
  *   (cli_wal_target.h) mirrors cli_upstream.h's own flag *names*
  *   (--cluster/--host/--port/--user) for consistency, but is resolved
  *   directly by cli_wal_target_getopt() rather than through
- *   cli_resolve_upstream(). `cli_restore_wal.c`'s own `restore-wal` follows
+ *   cli_resolve_upstream(). `cli_retrieve_wal.c`'s own `retrieve-wal` follows
  *   the exact same reasoning/shape for the read side.
  *
  * Licensed under the PostgreSQL License.

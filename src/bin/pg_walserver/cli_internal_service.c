@@ -1,6 +1,6 @@
 /*
- * src/bin/pg_walserver/cli_internal.c
- *   See cli_internal.h.
+ * src/bin/pg_walserver/cli_internal_service.c
+ *   See cli_internal_service.h.
  *
  *   `pg_walserver internal service pg-receivewal --cluster <key> --upstream
  *   <conninfo> --path <dir>` is the subprocess entry point receivewal.c's own
@@ -39,7 +39,7 @@
 
 #include "commandline.h"
 
-#include "cli_internal.h"
+#include "cli_internal_service.h"
 #include "file_utils.h"
 #include "log.h"
 #include "pg_receivewal_entry.h"
@@ -48,32 +48,29 @@
 #include "string_utils.h"
 #include "wal_dir_scan.h"
 
-static char internalPgReceivewalCluster[NAMEDATALEN + 16] = { 0 };
-static char internalPgReceivewalUpstream[MAXCONNINFO] = { 0 };
-static char internalPgReceivewalPath[MAXPGPATH] = { 0 };
+static char serviceReceivewalCluster[NAMEDATALEN + 16] = { 0 };
+static char serviceReceivewalUpstream[MAXCONNINFO] = { 0 };
+static char serviceReceivewalPath[MAXPGPATH] = { 0 };
 
-static struct option internalPgReceivewalLongOptions[] = {
+static struct option serviceReceivewalLongOptions[] = {
 	{ "cluster", required_argument, NULL, 'r' },
 	{ "upstream", required_argument, NULL, 'u' },
 	{ "path", required_argument, NULL, 'p' },
 	{ NULL, 0, NULL, 0 }
 };
 
-static int cli_internal_pg_receivewal_getopt(int argc, char **argv);
-static void cli_internal_pg_receivewal_run(int argc, char **argv);
+static int cli_internal_service_receivewal_getopt(int argc, char **argv);
+static void cli_internal_service_receivewal_run(int argc, char **argv);
 
 static CommandLine service_pg_receivewal_command =
 	make_command("pg-receivewal",
 				 "Subprocess entry point for the embedded receivewal worker",
 				 "--cluster <key> --upstream <conninfo> --path <dir>",
-				 "  --cluster     the cluster this receivewal worker belongs to "
-				 "(process title only)\n"
-				 "  --upstream  a libpq connection string to receive WAL "
-				 "from\n"
-				 "  --path      the cluster's own directory to receive "
-				 "into\n",
-				 cli_internal_pg_receivewal_getopt,
-				 cli_internal_pg_receivewal_run);
+				 "  --cluster   cluster name (process title)\n"
+				 "  --upstream  upstream connection string\n"
+				 "  --path      directory to receive WAL into\n",
+				 cli_internal_service_receivewal_getopt,
+				 cli_internal_service_receivewal_run);
 
 
 static CommandLine *internal_service_subcommands[] = {
@@ -100,35 +97,35 @@ CommandLine internal_commands =
 
 
 static int
-cli_internal_pg_receivewal_getopt(int argc, char **argv)
+cli_internal_service_receivewal_getopt(int argc, char **argv)
 {
 	optind = 0;
 
 	int c;
 
 	while ((c = getopt_long(argc, argv, "r:u:p:",
-							internalPgReceivewalLongOptions, NULL)) != -1)
+							serviceReceivewalLongOptions, NULL)) != -1)
 	{
 		switch (c)
 		{
 			case 'r':
 			{
-				strlcpy(internalPgReceivewalCluster, optarg,
-						sizeof(internalPgReceivewalCluster));
+				strlcpy(serviceReceivewalCluster, optarg,
+						sizeof(serviceReceivewalCluster));
 				break;
 			}
 
 			case 'u':
 			{
-				strlcpy(internalPgReceivewalUpstream, optarg,
-						sizeof(internalPgReceivewalUpstream));
+				strlcpy(serviceReceivewalUpstream, optarg,
+						sizeof(serviceReceivewalUpstream));
 				break;
 			}
 
 			case 'p':
 			{
-				strlcpy(internalPgReceivewalPath, optarg,
-						sizeof(internalPgReceivewalPath));
+				strlcpy(serviceReceivewalPath, optarg,
+						sizeof(serviceReceivewalPath));
 				break;
 			}
 
@@ -145,7 +142,7 @@ cli_internal_pg_receivewal_getopt(int argc, char **argv)
 
 
 /*
- * cli_internal_pg_receivewal_progress_hook is installed below as BOTH pgaf_
+ * cli_internal_service_receivewal_progress_hook is installed below as BOTH pgaf_
  * wal_progress_hook and pgaf_wal_segment_closed_hook (pg_receivewal_entry.
  * h), the only place in this whole subprocess that gets to see its own
  * receiving position -- this process is a separate fork()+execv() of "pg_
@@ -169,7 +166,7 @@ cli_internal_pg_receivewal_getopt(int argc, char **argv)
  * which is immaterial for a display-only value.
  */
 static void
-cli_internal_pg_receivewal_progress_hook(XLogRecPtr xlogpos, uint32 timeline)
+cli_internal_service_receivewal_progress_hook(XLogRecPtr xlogpos, uint32 timeline)
 {
 	static time_t lastWrite = 0;
 	time_t now = time(NULL);
@@ -181,7 +178,7 @@ cli_internal_pg_receivewal_progress_hook(XLogRecPtr xlogpos, uint32 timeline)
 
 	lastWrite = now;
 
-	if (internalPgReceivewalPath[0] == '\0')
+	if (serviceReceivewalPath[0] == '\0')
 	{
 		return;
 	}
@@ -191,18 +188,18 @@ cli_internal_pg_receivewal_progress_hook(XLogRecPtr xlogpos, uint32 timeline)
 	sformat(lsn, sizeof(lsn), "%X/%08X",
 			(uint32) (xlogpos >> 32), (uint32) xlogpos);
 
-	if (!ws_receivewal_progress_write(internalPgReceivewalPath, lsn, timeline))
+	if (!ws_receivewal_progress_write(serviceReceivewalPath, lsn, timeline))
 	{
 		/* best-effort only: never fail/crash the receivewal worker over a
 		 * display-only file */
 		log_debug("Failed to update the receivewal progress file under \"%s\"",
-				  internalPgReceivewalPath);
+				  serviceReceivewalPath);
 	}
 }
 
 
 /*
- * cli_internal_pg_receivewal_run calls pg_receivewal_main() in-process
+ * cli_internal_service_receivewal_run calls pg_receivewal_main() in-process
  * against --upstream/--path/--slot, exactly the argv shape "pg_receivewal
  * -w -d <upstream> -D <path> -S <slot>" would build. The slot itself --
  * named deterministically from the cluster key by clusters_slot_name(), the
@@ -224,13 +221,13 @@ cli_internal_pg_receivewal_progress_hook(XLogRecPtr xlogpos, uint32 timeline)
  * returns: pg_receivewal_main() always exit()s on its own.
  */
 static void
-cli_internal_pg_receivewal_run(int argc, char **argv)
+cli_internal_service_receivewal_run(int argc, char **argv)
 {
 	(void) argc;
 	(void) argv;
 
-	if (internalPgReceivewalUpstream[0] == '\0' ||
-		internalPgReceivewalPath[0] == '\0')
+	if (serviceReceivewalUpstream[0] == '\0' ||
+		serviceReceivewalPath[0] == '\0')
 	{
 		log_fatal("internal service pg-receivewal requires --upstream "
 				  "and --path");
@@ -239,7 +236,7 @@ cli_internal_pg_receivewal_run(int argc, char **argv)
 
 	char slotName[NAMEDATALEN] = { 0 };
 
-	clusters_slot_name(internalPgReceivewalCluster, slotName, sizeof(slotName));
+	clusters_slot_name(serviceReceivewalCluster, slotName, sizeof(slotName));
 
 	char *args[9];
 	int argsIndex = 0;
@@ -247,9 +244,9 @@ cli_internal_pg_receivewal_run(int argc, char **argv)
 	args[argsIndex++] = "pg_receivewal";
 	args[argsIndex++] = "-w";               /* never prompt for a password */
 	args[argsIndex++] = "-d";
-	args[argsIndex++] = internalPgReceivewalUpstream;
+	args[argsIndex++] = serviceReceivewalUpstream;
 	args[argsIndex++] = "-D";
-	args[argsIndex++] = internalPgReceivewalPath;
+	args[argsIndex++] = serviceReceivewalPath;
 	args[argsIndex++] = "-S";
 	args[argsIndex++] = slotName;
 	args[argsIndex] = NULL;
@@ -257,23 +254,20 @@ cli_internal_pg_receivewal_run(int argc, char **argv)
 	char title[256];
 
 	sformat(title, sizeof(title), "pg_walserver: receivewal %s",
-			internalPgReceivewalCluster);
+			serviceReceivewalCluster);
 	set_ps_title(title);
 
 	/*
 	 * pg_receivewal_main() runs its own getopt_long() over the args[]
 	 * array just built above, starting from index 1 -- but glibc's
 	 * getopt_long() tracks its scan position in a single, process-global
-	 * optind, which cli_internal_pg_receivewal_getopt() above already
+	 * optind, which cli_internal_service_receivewal_getopt() above already
 	 * advanced past the end of *this* array while parsing pg_walserver's
 	 * own --cluster/--upstream/--path flags. Without resetting it here,
 	 * pg_receivewal_main()'s own getopt_long() call starts scanning
 	 * args[] from a stale, out-of-bounds index -- undefined behavior, a
 	 * crash. optind = 0 is glibc's documented way to force a full
-	 * re-initialization (plain optind = 1 is not enough); the same fix
-	 * this project's own service_archiver_pgreceivewal_ctl.c already
-	 * applies for the identical reason, right before its own call to
-	 * pg_receivewal_main().
+	 * re-initialization (plain optind = 1 is not enough).
 	 */
 	optind = 0;
 
@@ -288,11 +282,11 @@ cli_internal_pg_receivewal_run(int argc, char **argv)
 
 	/*
 	 * Wire up both hooks to this same callback before pg_receivewal_main()
-	 * ever gets a chance to call either -- see cli_internal_pg_receivewal_
+	 * ever gets a chance to call either -- see cli_internal_service_receivewal_
 	 * progress_hook()'s own comment above for the full rationale.
 	 */
-	pgaf_wal_progress_hook = cli_internal_pg_receivewal_progress_hook;
-	pgaf_wal_segment_closed_hook = cli_internal_pg_receivewal_progress_hook;
+	pgaf_wal_progress_hook = cli_internal_service_receivewal_progress_hook;
+	pgaf_wal_segment_closed_hook = cli_internal_service_receivewal_progress_hook;
 
 	int rc = pg_receivewal_main(argsIndex, args);
 

@@ -23,7 +23,7 @@ with no hook of its own: nothing else in the same process gets told
 when a segment closes, or how far the stream has progressed since.
 The vendored copy adds two callbacks to its own ``stop_streaming()``
 (already invoked on every check-in, segment-closing or not), and
-``pg_walserver`` wires both of them, in ``cli_internal.c``, into a
+``pg_walserver`` wires both of them, in ``cli_internal_service.c``, into a
 single, throttled (roughly once a second) write of a small
 ``<cluster path>/receivewal-progress`` file:
 
