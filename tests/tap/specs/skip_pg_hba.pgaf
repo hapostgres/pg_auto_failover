@@ -75,7 +75,9 @@ step test_005_failover {
 
 step test_006_restart_secondary {
     exec node1  pg_autoctl stop
-    exec node1  sh -c 'for i in $(seq 60); do pg_autoctl status > /dev/null 2>&1 || exit 0; sleep 1; done; exit 1'
+    # status also fails as soon as Postgres is stopped, while pg_autoctl is
+    # still shutting down: wait for its pidfile to be removed
+    exec node1  sh -c 'for i in $(seq 60); do test -f /tmp/pg_autoctl$PGDATA/pg_autoctl.pid || exit 0; sleep 1; done; exit 1'
     exec node1  sh -c 'PG_REGRESS_SOCK_DIR=/tmp/socks/node1 nohup pg_autoctl run >> /tmp/run.log 2>&1 &'
     sleep 5s
     exec node1  sh -c 'pg_autoctl status > /dev/null || { tail -40 /tmp/run.log; exit 1; }'
