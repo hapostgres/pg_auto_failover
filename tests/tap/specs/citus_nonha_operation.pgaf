@@ -52,6 +52,8 @@ step test_002_wait_metadata_sync {
 }
 
 step test_003_create_distributed_table {
+    # a worker can reach "single" before its Postgres accepts connections
+    exec coordinator1a  sh -c 'for i in $(seq 1 30); do pg_isready -q -h worker1a && pg_isready -q -h worker2a && exit 0; sleep 2; done; exit 1'
     sql coordinator1a { CREATE TABLE t1 (a int); }
     sql coordinator1a { SELECT create_distributed_table('t1', 'a'); }
     sql coordinator1a { INSERT INTO t1 VALUES (1), (2); }
