@@ -3353,8 +3353,16 @@ runner_exec_cmd(TestRunner *r, TestCmd *cmd, char *errBuf, int errLen)
 			 * somewhere in the SQL output.  This lets tests avoid depending on
 			 * non-deterministic details like node IDs while still being specific
 			 * enough to catch regressions.
+			 *
+			 * An empty expect{} block means the output must be empty (blank):
+			 * every string contains "", so a substring match would always pass.
 			 */
-			if (strstr(r->lastSqlOutput, cmd->expected) == NULL)
+			bool matches =
+				cmd->expected[0] == '\0'
+				? r->lastSqlOutput[strspn(r->lastSqlOutput, " \t\r\n")] == '\0'
+				: strstr(r->lastSqlOutput, cmd->expected) != NULL;
+
+			if (!matches)
 			{
 				sformat(errBuf, errLen,
 						"expected \"%s\", got \"%s\"",

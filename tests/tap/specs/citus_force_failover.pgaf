@@ -61,9 +61,18 @@ step test_003_create_distributed_table {
     }
 }
 
+#
+# A transaction holding locks on the shards competes with the failover, which
+# must terminate it once the lock cooldown has elapsed.
+#
 step test_004_fail_while_transaction_is_in_progress {
+    exec coordinator1a  sh -c 'nohup psql -v ON_ERROR_STOP=1 -c "BEGIN" -c "INSERT INTO t1 VALUES (1), (2)" -c "SELECT pg_sleep(600)" -c "COMMIT" > /tmp/txn.log 2>&1 &'
+    exec coordinator1a  sh -c 'for i in $(seq 1 30); do n=$(psql -tAc "SELECT count(*) FROM pg_stat_activity WHERE query = \$\$SELECT pg_sleep(600)\$\$"); [ "$n" = "1" ] && exit 0; sleep 1; done; cat /tmp/txn.log; exit 1'
     network disconnect worker1a
     wait until worker1b state is wait_primary  timeout 90s
+    exec coordinator1a  grep "terminating connection due to administrator command" /tmp/txn.log
+    sql coordinator1a { SELECT count(*) FROM t1; }
+    expect { 0 }
 }
 
 #
