@@ -14,6 +14,7 @@ cluster {
 
 setup {
     wait until primary, secondary  timeout 120s
+    wait until node3 state is secondary  timeout 60s
     promote node1
 }
 
@@ -26,7 +27,9 @@ step test_001_failover_without_old_primary {
     wait until node1 state is primary  timeout 60s
     network disconnect node1
     sql monitor { SELECT pgautofailover.perform_failover('default', 0); }
-    wait until node2 state is wait_primary  timeout 180s
+    wait until node2 state is primary
+        and node3 state is secondary
+        timeout 180s
     sql monitor {
         SELECT 'node1 priority: ' || candidatepriority
           FROM pgautofailover.node WHERE nodename = 'node1';
