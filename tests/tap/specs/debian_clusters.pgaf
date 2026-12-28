@@ -2,51 +2,47 @@
 # postgresql.conf lives outside PGDATA (in /etc/postgresql/<ver>/<name>/).
 # pg_autoctl must detect and support this split-config layout.
 #
+# The monitor's cluster is created by "pg_autoctl node run"; node1 is
+# "create and launch deferred" so that the steps can run pg_createcluster on
+# port 6001, check the layout before pg_autoctl touches it, and then create the
+# node with --listen.
+#
 # Ported from tests/test_debian_clusters.py
 # Predecessor: tests/test_debian_clusters.py
 
 cluster {
-    monitor
+    monitor debian-cluster debmon
     formation {
-        node1 debian-cluster main
+        node1 debian-cluster debian_node1 create and launch deferred
     }
 }
 
 setup {
-    wait until node1 state is single  timeout 60s
+    exec monitor  pg_autoctl inspect pgsetup wait
 }
 
 teardown {
     compose down
 }
 
-#
-# test_001: pg_autoctl adopts the Debian "main" cluster.  When debian_cluster
-# is set in node.ini, pg_autoctl node run calls pg_createcluster before init.
-# postgresql.conf starts outside PGDATA (/etc/postgresql/17/main/); pg_autoctl
-# moves it in on first run.
-#
-
-step test_001_single_with_debian_cluster {
-    exec monitor  pg_autoctl inspect pgsetup wait
-    exec node1  pg_autoctl inspect pgsetup wait
+step test_000_monitor_conf_in_pgdata {
+    exec monitor  sh -c 'case $PGDATA in /var/lib/postgresql/*/debmon) test -f $PGDATA/postgresql.conf ;; *) exit 1 ;; esac'
 }
 
-#
-# test_002: verify pg_autoctl moved postgresql.conf into PGDATA.
-#
-
-step test_002_conf_in_pgdata {
-    exec node1  /bin/sh -c 'test -f ${PGDATA}/postgresql.conf'
+step test_001_pg_createcluster {
+    exec node1  sh -c 'ver=$(basename $(dirname $PGDATA)) && sudo pg_createcluster --user docker --group postgres -p 6001 $ver debian_node1 -- --auth-local trust --auth-host trust && sudo chown docker /var/lib/postgresql/$ver'
+    exec node1  sh -c 'test -f $PGDATA/PG_VERSION && test ! -e $PGDATA/postgresql.conf'
 }
 
-#
-# test_003: basic write/read to confirm Postgres is functional.
-#
+step test_002_create_run {
+    exec node1  sh -c 'nohup pg_autoctl create postgres --hostname node1 --pgport 6001 --listen $(getent ahostsv4 node1 | head -1 | cut -d" " -f1) --auth trust --ssl-self-signed --pg-hba-lan --monitor postgresql://autoctl_node@monitor/pg_auto_failover --run > /tmp/run.log 2>&1 &'
+    wait until node1 state is single  timeout 90s
+    exec node1  sh -c 'test -f $PGDATA/postgresql.conf'
+    exec node1  sh -c 'test "$(psql -p 6001 -U docker -d postgres -XAtc "show listen_addresses")" = "$(getent ahostsv4 node1 | head -1 | cut -d" " -f1)"'
+}
 
 step test_003_write_and_read {
-    sql node1 { CREATE TABLE t1 (a int); }
-    sql node1 { INSERT INTO t1 VALUES (1), (2), (3); }
-    sql node1 { SELECT * FROM t1 ORDER BY a; }
-    expect { { 1 } { 2 } { 3 } }
+    exec node1  psql -p 6001 -U docker -d postgres -c "CREATE TABLE t1 (a int)" -c "INSERT INTO t1 VALUES (1), (2), (3)"
+    exec node1  psql -p 6001 -U docker -d postgres -XAtc "SELECT string_agg(a::text, ',' ORDER BY a) FROM t1"
+    expect { 1,2,3 }
 }

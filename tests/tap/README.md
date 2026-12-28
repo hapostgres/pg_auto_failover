@@ -165,14 +165,28 @@ sequence
 | `promote <node>[, <node>, …]` | `pg_autoctl perform promotion` per node |
 | `set monitor <svc>` | Switch runner's active monitor (for replace-monitor tests) |
 
-### `%CIDR%` macro
+### HBA rules scoped to the test network
 
-The literal `%CIDR%` is expanded to the Docker network CIDR in any `exec`
-or `exec-fails` argument.  Use it to scope HBA rules to the test network:
+To add HBA rules for the Docker network from a spec, use PostgreSQL's
+`samenet` address keyword:
 
 ```
-exec monitor  bash -c "echo 'host all all %CIDR% trust' >> $PGDATA/pg_hba.conf"
+exec node1  sh -c 'echo "host all all samenet trust" >> "$PGDATA/pg_hba.conf" && pg_ctl -D "$PGDATA" reload'
 ```
+
+### Failure simulation
+
+`compose kill` is a hard crash (SIGKILL of the whole container), the
+equivalent of the Python tests' `fail()`.  `compose stop` is a graceful
+SIGTERM, which drives a maintenance handoff, and `network disconnect` is a
+partition: the node's processes keep running.
+
+### `ssl off-with-certs`
+
+Creates the nodes without SSL, and mounts a root CA (`/etc/pgaf/ssl/ca.crt`), a
+client certificate (`client/`) and a server certificate per node (`server/`) in
+the containers, so that a spec can install them and run
+`pg_autoctl enable ssl --ssl-mode verify-ca` on a running cluster.
 
 ## Schedule file
 

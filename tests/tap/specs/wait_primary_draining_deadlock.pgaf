@@ -55,6 +55,7 @@ step test_001_losing_the_only_sync_standby_reassigns_wait_primary {
 }
 
 step test_002_primary_failure_at_wait_primary_promotes_cleanly {
+    exec monitor  psql -d pg_auto_failover -qc "CREATE TABLE IF NOT EXISTS public.mark(id bigint); GRANT SELECT ON public.mark TO public; TRUNCATE public.mark; INSERT INTO public.mark SELECT coalesce(max(eventid), 0) FROM pgautofailover.event"
     network disconnect node1
 
     # node3 is the only remaining healthy candidate (async, candidate
@@ -62,14 +63,30 @@ step test_002_primary_failure_at_wait_primary_promotes_cleanly {
     # marked unhealthy by the monitor's own health checks. node1's own
     # goal stays at wait_primary throughout (issue #1168 fix) instead of
     # bouncing through the unreachable draining/demote_timeout states.
-    wait until node3 assigned-state is prepare_promotion  timeout 90s
+    # prepare_promotion is transient, so check it in the monitor's event log
+    wait until node3 state is wait_primary  timeout 120s
+    sql monitor {
+        SELECT 'node3 prepare_promotion: ' || CASE WHEN count(*) > 0 THEN 'seen' ELSE 'never' END
+          FROM pgautofailover.event, public.mark
+         WHERE eventid > mark.id
+           AND nodename = 'node3' AND goalstate = 'prepare_promotion';
+    }
+    expect { node3 prepare_promotion: seen }
 
     network connect node1
 
     # Recovers within the same drain_timeout_ms safety margin as any other
     # primary failure -- not sped up, not stalled by node1 reconnecting and
     # resuming (fruitless) reports along the way.
-    wait until node1 state is demoted  timeout 90s
+    # node1 rejoins at once: demoted is transient, check the event log
+    wait until node1 state is secondary  timeout 120s
+    sql monitor {
+        SELECT 'node1 demoted: ' || CASE WHEN count(*) > 0 THEN 'seen' ELSE 'never' END
+          FROM pgautofailover.event, public.mark
+         WHERE eventid > mark.id
+           AND nodename = 'node1' AND goalstate = 'demoted';
+    }
+    expect { node1 demoted: seen }
 
     # The fix's whole point: no unreachable assignment was ever made, so
     # node1's keeper never fatals.

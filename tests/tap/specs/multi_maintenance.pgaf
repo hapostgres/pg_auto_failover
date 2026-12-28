@@ -6,8 +6,8 @@
 # enforces the invariant that at least one non-maintenance standby always
 # remains when number-sync-standbys > 0.
 #
-# node4 starts async / candidate-priority 0; test_013 promotes it to
-# full quorum participant to simulate dynamic node addition.
+# Nodes are added one at a time (so node ids follow node names), and node4
+# only joins in test_013, while both other standbys are in maintenance.
 #
 # Predecessor: tests/test_multi_maintenance.py
 
@@ -16,20 +16,84 @@ cluster {
     ssl off
     formation {
         node1
-        node2
-        node3
-        node4 candidate-priority 0 replication-quorum false
+        node2 create and launch deferred
+        node3 create and launch deferred
+        node4 create and launch deferred
     }
 }
 
 setup {
-    wait until primary, secondary  timeout 120s
-    wait until node3 state is secondary  timeout 60s
-    promote node1
+    wait until node1 state is single  timeout 120s
 }
 
 teardown {
     compose down
+}
+
+step test_002_add_standby {
+    exec node2  pg_autoctl node start /etc/pgaf/node.ini
+    wait until node2 state is secondary
+        and node1 state is primary
+        timeout 120s
+    sleep 5s
+    sql node1 {
+        SELECT '[' || coalesce(string_agg(substr(slot_name, 24), ','
+                               ORDER BY slot_name), '') || ']'
+          FROM pg_replication_slots
+         WHERE slot_name ~ '^pgautofailover_standby_'
+           AND slot_type = 'physical';
+    }
+    expect { [2] }
+    sql node2 {
+        SELECT '[' || coalesce(string_agg(substr(slot_name, 24), ','
+                               ORDER BY slot_name), '') || ']'
+          FROM pg_replication_slots
+         WHERE slot_name ~ '^pgautofailover_standby_'
+           AND slot_type = 'physical';
+    }
+    expect { [1] }
+    sql node1 { SHOW synchronous_standby_names; }
+    expect { ANY 1 (pgautofailover_standby_2) }
+    exec node1  pg_autoctl show standby-names
+    expect { 'ANY 1 (pgautofailover_standby_2)' }
+}
+
+step test_003_add_standby {
+    exec node3  pg_autoctl node start /etc/pgaf/node.ini
+    wait until node3 state is secondary
+        and node2 state is secondary
+        and node1 state is primary
+        timeout 120s
+    sleep 5s
+    sql node1 {
+        SELECT '[' || coalesce(string_agg(substr(slot_name, 24), ','
+                               ORDER BY slot_name), '') || ']'
+          FROM pg_replication_slots
+         WHERE slot_name ~ '^pgautofailover_standby_'
+           AND slot_type = 'physical';
+    }
+    expect { [2,3] }
+    sql node2 {
+        SELECT '[' || coalesce(string_agg(substr(slot_name, 24), ','
+                               ORDER BY slot_name), '') || ']'
+          FROM pg_replication_slots
+         WHERE slot_name ~ '^pgautofailover_standby_'
+           AND slot_type = 'physical';
+    }
+    expect { [1,3] }
+    sql node3 {
+        SELECT '[' || coalesce(string_agg(substr(slot_name, 24), ','
+                               ORDER BY slot_name), '') || ']'
+          FROM pg_replication_slots
+         WHERE slot_name ~ '^pgautofailover_standby_'
+           AND slot_type = 'physical';
+    }
+    expect { [1,2] }
+    exec node1  sh -c 'test "$(pg_autoctl get formation number-sync-standbys)" = 1'
+    sql node1 { SHOW synchronous_standby_names; }
+    expect { ANY 1 (pgautofailover_standby_2, pgautofailover_standby_3) }
+    exec node1  pg_autoctl show standby-names
+    expect { 'ANY 1 (pgautofailover_standby_2, pgautofailover_standby_3)' }
 }
 
 #
@@ -52,8 +116,13 @@ step test_005_set_candidate_priorities {
         and node2 state is secondary
         and node3 state is secondary
         timeout 60s
+    exec node1  sh -c 'test "$(pg_autoctl get formation number-sync-standbys)" = 1'
+    exec node2  pg_autoctl get node replication-quorum
+    expect { true }
     sql node1 { SHOW synchronous_standby_names; }
     expect { ANY 1 (pgautofailover_standby_3, pgautofailover_standby_2) }
+    exec node1  pg_autoctl show standby-names
+    expect { 'ANY 1 (pgautofailover_standby_3, pgautofailover_standby_2)' }
 }
 
 #
@@ -72,19 +141,52 @@ step test_006a_maintenance_and_failover {
     wait until node1 state is primary  timeout 60s
     sql node1 { SHOW synchronous_standby_names; }
     expect { ANY 1 (pgautofailover_standby_3, pgautofailover_standby_2) }
+    exec node1  pg_autoctl show standby-names
+    expect { 'ANY 1 (pgautofailover_standby_3, pgautofailover_standby_2)' }
     perform failover
     wait until node3 state is primary
         and node1 state is secondary
         timeout 90s
     sql node3 { SHOW synchronous_standby_names; }
     expect { ANY 1 (pgautofailover_standby_1, pgautofailover_standby_2) }
+    exec node3  pg_autoctl show standby-names
+    expect { 'ANY 1 (pgautofailover_standby_1, pgautofailover_standby_2)' }
     exec node2  pg_autoctl disable maintenance
     wait until node1 state is secondary
         and node2 state is secondary
         and node3 state is primary
         timeout 90s
+    # node2 must now stream from the new primary
+    exec node2  sh -c 'psql -tAc "show primary_conninfo" | grep "host=node3 "'
     sql node3 { SHOW synchronous_standby_names; }
     expect { ANY 1 (pgautofailover_standby_1, pgautofailover_standby_2) }
+    exec node3  pg_autoctl show standby-names
+    expect { 'ANY 1 (pgautofailover_standby_1, pgautofailover_standby_2)' }
+    sleep 5s
+    sql node1 {
+        SELECT '[' || coalesce(string_agg(substr(slot_name, 24), ','
+                               ORDER BY slot_name), '') || ']'
+          FROM pg_replication_slots
+         WHERE slot_name ~ '^pgautofailover_standby_'
+           AND slot_type = 'physical';
+    }
+    expect { [2,3] }
+    sql node2 {
+        SELECT '[' || coalesce(string_agg(substr(slot_name, 24), ','
+                               ORDER BY slot_name), '') || ']'
+          FROM pg_replication_slots
+         WHERE slot_name ~ '^pgautofailover_standby_'
+           AND slot_type = 'physical';
+    }
+    expect { [1,3] }
+    sql node3 {
+        SELECT '[' || coalesce(string_agg(substr(slot_name, 24), ','
+                               ORDER BY slot_name), '') || ']'
+          FROM pg_replication_slots
+         WHERE slot_name ~ '^pgautofailover_standby_'
+           AND slot_type = 'physical';
+    }
+    expect { [1,2] }
 }
 
 #
@@ -111,23 +213,25 @@ step test_007a_node1_to_maintenance {
 #
 
 step test_007b_node2_to_maintenance {
+    exec node3  sh -c 'test "$(pg_autoctl get formation number-sync-standbys)" = 1'
     exec node2  pg_autoctl enable maintenance
     wait until node3 state is primary  timeout 60s
     sql node3 { SHOW synchronous_standby_names; }
     expect { ANY 1 (pgautofailover_standby_1, pgautofailover_standby_2) }
+    exec node3  pg_autoctl show standby-names
+    expect { 'ANY 1 (pgautofailover_standby_1, pgautofailover_standby_2)' }
 }
 
 #
-# test_008a: stop the primary (node3) while standbys are in maintenance
+# test_008a: hard-crash the primary (node3) while standbys are in maintenance
 #            node3 must NOT be assigned draining (both secondaries are in maintenance)
 #
 
 step test_008a_stop_primary {
     assert node3 stays primary while {
-        network disconnect node3
+        compose kill node3
         sleep 30s
     }
-    wait until node3 assigned-state = primary  timeout 90s
 }
 
 #
@@ -135,8 +239,8 @@ step test_008a_stop_primary {
 #
 
 step test_008b_start_primary {
-    network connect node3
-    wait until node3 state is primary  timeout 90s
+    compose start node3
+    wait until node3 state is primary  timeout 120s
 }
 
 step test_009a_enable_maintenance_on_primary_should_fail {
@@ -160,6 +264,7 @@ step test_009b_disable_maintenance {
 
 step test_010_set_number_sync_standby_to_zero {
     exec node3  pg_autoctl set formation number-sync-standbys 0
+    exec node3  sh -c 'test "$(pg_autoctl get formation number-sync-standbys)" = 0'
 }
 
 #
@@ -174,6 +279,8 @@ step test_011_all_to_maintenance {
     wait until node3 state is wait_primary  timeout 90s
     sql node3 { SHOW synchronous_standby_names; }
     expect {  }
+    exec node3  pg_autoctl show standby-names
+    expect { '' }
 }
 
 #
@@ -185,14 +292,32 @@ step test_012_can_write_during_maintenance {
     sql node3 { CHECKPOINT; }
 }
 
+# a brand new node joins while both other standbys are in maintenance
 step test_013_add_standby {
-    exec node4  pg_autoctl set node replication-quorum true
-    exec node4  pg_autoctl set node candidate-priority 50
+    exec node4  pg_autoctl node start /etc/pgaf/node.ini
     wait until node4 state is secondary
         and node3 state is primary
         and node2 state is maintenance
         and node1 state is maintenance
-        timeout 60s
+        timeout 120s
+    sleep 5s
+    sql node4 {
+        SELECT '[' || coalesce(string_agg(substr(slot_name, 24), ','
+                               ORDER BY slot_name), '') || ']'
+          FROM pg_replication_slots
+         WHERE slot_name ~ '^pgautofailover_standby_'
+           AND slot_type = 'physical';
+    }
+    expect { [1,2,3] }
+    sql node3 {
+        SELECT '[' || coalesce(string_agg(substr(slot_name, 24), ','
+                               ORDER BY slot_name), '') || ']'
+          FROM pg_replication_slots
+         WHERE slot_name ~ '^pgautofailover_standby_'
+           AND slot_type = 'physical';
+    }
+    expect { [1,2,4] }
+    exec node3  sh -c 'test "$(pg_autoctl get formation number-sync-standbys)" = 0'
 }
 
 #
@@ -206,10 +331,18 @@ step test_014_disable_maintenance {
     wait until node1 state is maintenance  timeout 60s
     exec node1  pg_autoctl disable maintenance
     wait until node3 state is primary  timeout 90s
+    wait until node1 state is secondary
+        and node2 state is secondary
+        timeout 120s
 }
 
 step test_015_set_number_sync_standby_to_one {
+    wait until node1 state is secondary
+        and node2 state is secondary
+        and node4 state is secondary
+        timeout 90s
     exec node3  pg_autoctl set formation number-sync-standbys 1
+    exec node3  sh -c 'test "$(pg_autoctl get formation number-sync-standbys)" = 1'
     wait until node3 state is primary  timeout 60s
 }
 

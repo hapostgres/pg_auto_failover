@@ -101,13 +101,36 @@ debian_pg_version(void)
 
 
 /*
- * ssl_needs_certs returns true when the ssl mode requires CA-signed server
- * certificates to be generated on the host: verify-ca and verify-full.
+ * ssl_in_ini_certs returns true when nodes are configured at create time to
+ * use CA-signed server certificates: verify-ca and verify-full.
+ */
+static bool
+ssl_in_ini_certs(const char *ssl)
+{
+	return strcmp(ssl, "verify-ca") == 0 || strcmp(ssl, "verify-full") == 0;
+}
+
+
+/*
+ * ssl_needs_certs returns true when CA-signed certificates must be generated
+ * on the host and mounted in the containers.  "ssl off-with-certs" creates the
+ * nodes without SSL and only mounts the certificates: the test installs them
+ * itself before running "pg_autoctl enable ssl --ssl-mode verify-ca".  (A root
+ * certificate in ~/.postgresql/ would make sslmode=require verify the server,
+ * which self-signed certificates do not pass.)
  */
 static bool
 ssl_needs_certs(const char *ssl)
 {
-	return strcmp(ssl, "verify-ca") == 0 || strcmp(ssl, "verify-full") == 0;
+	return ssl_in_ini_certs(ssl) || strcmp(ssl, "off-with-certs") == 0;
+}
+
+
+/* The ssl mode to write in the node ini files. */
+static const char *
+ssl_ini_mode(const char *ssl)
+{
+	return strcmp(ssl, "off-with-certs") == 0 ? "off" : ssl;
 }
 
 
@@ -360,7 +383,7 @@ compose_gen_write_ssl_certs(const TestCluster *cluster, const char *workDir)
 static void
 write_node_command(FILE *f, const TestCluster *cluster, const char *iniPath)
 {
-	if (ssl_needs_certs(cluster->ssl))
+	if (ssl_in_ini_certs(cluster->ssl))
 	{
 		fformat(f,
 				"    command: [\"/bin/sh\", \"-c\", \""
@@ -1351,10 +1374,15 @@ compose_gen_write_monitor_ini(const TestCluster *cluster, const char *dir)
 			"auth       = %s\n"
 			"pg_hba_lan = false\n",
 			mon_pgdata,
-			cluster->ssl,
+			ssl_ini_mode(cluster->ssl),
 			cluster->auth);
 
-	if (ssl_needs_certs(cluster->ssl))
+	if (cluster->monitorDebianCluster[0])
+	{
+		fformat(f, "debian_cluster = %s\n", cluster->monitorDebianCluster);
+	}
+
+	if (ssl_in_ini_certs(cluster->ssl))
 	{
 		fformat(f,
 				"\n"
@@ -1480,10 +1508,10 @@ compose_gen_write_second_monitor_ini(const TestCluster *cluster, const char *dir
 									"auth       = %s\n"
 									"pg_hba_lan = false\n",
 			name, name,
-			cluster->ssl,
+			ssl_ini_mode(cluster->ssl),
 			cluster->auth);
 
-	if (ssl_needs_certs(cluster->ssl))
+	if (ssl_in_ini_certs(cluster->ssl))
 	{
 		fformat(f,
 				"\n"
@@ -1599,7 +1627,7 @@ compose_gen_write_node_ini(const TestCluster *cluster,
 	}
 	else if (cluster->monitorPassword[0])
 	{
-		if (ssl_needs_certs(eff_ssl))
+		if (ssl_in_ini_certs(eff_ssl))
 		{
 			fformat(f,
 					"[monitor]\n"
@@ -1621,7 +1649,7 @@ compose_gen_write_node_ini(const TestCluster *cluster,
 					cluster->monitorPassword);
 		}
 	}
-	else if (ssl_needs_certs(eff_ssl))
+	else if (ssl_in_ini_certs(eff_ssl))
 	{
 		/*
 		 * For verify-ca / verify-full clusters, embed explicit SSL params in
@@ -1685,7 +1713,7 @@ compose_gen_write_node_ini(const TestCluster *cluster,
 			"ssl        = %s\n"
 			"auth       = %s\n"
 			"pg_hba_lan = %s\n",
-			eff_ssl,
+			ssl_ini_mode(eff_ssl),
 			eff_auth,
 			node->noMonitor ? "false" : "true");
 
@@ -1694,7 +1722,7 @@ compose_gen_write_node_ini(const TestCluster *cluster,
 		fformat(f, "debian_cluster = %s\n", node->debianCluster);
 	}
 
-	if (ssl_needs_certs(eff_ssl))
+	if (ssl_in_ini_certs(eff_ssl))
 	{
 		fformat(f,
 				"\n"

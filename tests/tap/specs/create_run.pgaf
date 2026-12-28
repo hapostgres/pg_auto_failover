@@ -1,0 +1,136 @@
+# Node creation and naming through the pg_autoctl command line, rather than
+# through "pg_autoctl node run": "create postgres" then "create postgres --run",
+# "create --name", "run --name", "create --listen <ip>", node renaming, and
+# re-running "create --run" to bring a failed primary back.
+#
+# Both nodes are declared "create and launch deferred", so their container runs
+# nothing and the steps drive pg_autoctl as an operator would, in the
+# background.
+#
+# Ported from tests/test_create_run.py, plus test_001 and test_002 of
+# tests/test_basic_operation.py.
+# Predecessor: tests/test_create_run.py
+
+cluster {
+    monitor
+    formation {
+        node1 create and launch deferred
+        node2 create and launch deferred
+    }
+}
+
+setup {
+    exec monitor  pg_autoctl inspect pgsetup wait
+}
+
+teardown {
+    compose down
+}
+
+step test_001_create_and_rename_primary {
+    exec node1  pg_autoctl create postgres --hostname node1 --auth trust --ssl-self-signed --pg-hba-lan --monitor postgresql://autoctl_node@monitor/pg_auto_failover
+
+    # the default name is node_<nodeid>
+    sql monitor { SELECT '[' || (nodename = 'node_' || nodeid)::text || ']' FROM pgautofailover.node; }
+    expect { [true] }
+
+    exec node1  pg_autoctl set node metadata --name "node a"
+    sql monitor { SELECT '[' || nodename || ']' FROM pgautofailover.node; }
+    expect { [node a] }
+}
+
+step test_002_create_run_primary {
+    # "create --run" on the node created above keeps its name
+    exec node1  sh -c 'nohup pg_autoctl create postgres --hostname node1 --auth trust --ssl-self-signed --pg-hba-lan --monitor postgresql://autoctl_node@monitor/pg_auto_failover --run > /var/lib/postgres/run.log 2>&1 &'
+    sql monitor { SELECT '[' || nodename || ']' FROM pgautofailover.node; }
+    expect { [node a] }
+    exec node1  sh -c 'for i in $(seq 90); do pg_autoctl show state | grep -q "single .*single" && exit 0; sleep 1; done; cat /var/lib/postgres/run.log; exit 1'
+
+    # changing the name in the configuration file reaches the monitor
+    exec node1  pg_autoctl config set pg_autoctl.name a
+    sleep 2s
+    sql monitor { SELECT '[' || nodename || ']' FROM pgautofailover.node; }
+    expect { [a] }
+
+    exec node1  pg_autoctl set node metadata --name node1
+    wait until node1 state is single  timeout 60s
+}
+
+# Postgres stopped behind the keeper's back on a lone node is restarted.
+step test_002b_stop_postgres {
+    exec node1  pg_ctl --wait --mode fast stop
+    exec node1  sh -c 'for i in $(seq 60); do pg_ctl status > /dev/null && pg_isready -q -d postgres && exit 0; sleep 1; done; exit 1'
+    wait until node1 state is single  timeout 60s
+}
+
+step test_003_create_t1 {
+    sql node1 { CREATE TABLE t1(a int); INSERT INTO t1 VALUES (1), (2); }
+}
+
+step test_004_init_secondary {
+    exec node2  sh -c 'pg_autoctl create postgres --name node_b --listen $(getent ahostsv4 node2 | head -1 | cut -d" " -f1) --hostname node2 --auth trust --ssl-self-signed --pg-hba-lan --monitor postgresql://autoctl_node@monitor/pg_auto_failover'
+    sql monitor { SELECT '[' || nodename || ']' FROM pgautofailover.node WHERE nodehost = 'node2'; }
+    expect { [node_b] }
+
+    exec node2  sh -c 'nohup pg_autoctl run --name b > /var/lib/postgres/run.log 2>&1 &'
+    sleep 3s
+    sql monitor { SELECT '[' || nodename || ']' FROM pgautofailover.node WHERE nodehost = 'node2'; }
+    expect { [b] }
+
+    exec node2  pg_autoctl set node metadata --name node2
+    wait until node2 state is secondary
+        and node1 state is primary
+        timeout 90s
+
+    exec node2  sh -c 'test "$(psql -U docker -d postgres -XAtc "show listen_addresses")" = "$(getent ahostsv4 node2 | head -1 | cut -d" " -f1)"'
+    sql node2 { SELECT * FROM t1 ORDER BY a; }
+    expect { { 1 } { 2 } }
+}
+
+# The secondary crashes while in maintenance, the primary takes writes, then
+# the secondary comes back and maintenance is disabled.
+step test_005_maintenance {
+    exec node2  pg_autoctl enable maintenance
+    wait until node2 state is maintenance  timeout 60s
+    exec node2  sh /etc/pgaf/specs/crash_node.sh
+    sql node1 { INSERT INTO t1 VALUES (3); }
+    exec node2  sh -c 'nohup pg_autoctl run >> /var/lib/postgres/run.log 2>&1 &'
+    sleep 3s
+    exec node2  pg_autoctl disable maintenance
+    wait until node2 state is secondary
+        and node1 state is primary
+        timeout 90s
+}
+
+step test_006_fail_primary {
+    exec node1  sh /etc/pgaf/specs/crash_node.sh
+    wait until node2 state is wait_primary  timeout 180s
+}
+
+# re-run "create --run" on the initialised, failed primary
+step test_007_start_node1_again {
+    exec node1  sh -c 'nohup pg_autoctl create postgres --hostname node1 --auth trust --ssl-self-signed --pg-hba-lan --monitor postgresql://autoctl_node@monitor/pg_auto_failover --run >> /var/lib/postgres/run.log 2>&1 &'
+    wait until node2 state is primary
+        and node1 state is secondary
+        timeout 90s
+}
+
+step test_008_read_from_new_secondary {
+    sql node1 { SELECT * FROM t1 ORDER BY a; }
+    expect { { 1 } { 2 } { 3 } }
+}
+
+step test_009_fail_secondary {
+    exec node1  sh /etc/pgaf/specs/crash_node.sh
+    wait until node2 state is wait_primary  timeout 90s
+}
+
+step test_010_drop_secondary {
+    exec node1  sh -c 'nohup pg_autoctl run >> /var/lib/postgres/run.log 2>&1 &'
+    wait until node2 state is primary
+        and node1 state is secondary
+        timeout 90s
+    exec node1  pg_autoctl drop node
+    exec-fails node1  pg_ctl status
+    wait until node2 state is single  timeout 90s
+}

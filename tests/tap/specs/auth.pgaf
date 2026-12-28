@@ -41,8 +41,17 @@ teardown {
 }
 
 step test_001_init_primary {
-    sql node1 { SHOW synchronous_standby_names; }
-    expect { ANY 1 (pgautofailover_standby_ }
+    sql node1 { SELECT '[' || current_setting('synchronous_standby_names') || ']'; }
+    expect { [ANY 1 (pgautofailover_standby_2)] }
+    exec node1  pg_autoctl show standby-names
+    expect { 'ANY 1 (pgautofailover_standby_2)' }
+}
+
+step test_001b_config_set_replication_password {
+    exec node1  pg_autoctl config set replication.password pg-replication
+    exec node2  pg_autoctl config set replication.password pg-replication
+    exec node2  pg_autoctl config get replication.password
+    expect { pg-replication }
 }
 
 step test_002_create_t1 {
@@ -59,8 +68,10 @@ step test_003_failover {
         timeout 90s
     wait until node2 state is primary  timeout 90s
     wait until node1 state is secondary  timeout 90s
-    sql node2 { SHOW synchronous_standby_names; }
-    expect { ANY 1 (pgautofailover_standby_ }
+    sql node2 { SELECT '[' || current_setting('synchronous_standby_names') || ']'; }
+    expect { [ANY 1 (pgautofailover_standby_1)] }
+    exec node2  pg_autoctl show standby-names
+    expect { 'ANY 1 (pgautofailover_standby_1)' }
 }
 
 step test_004_verify_data {
@@ -76,6 +87,10 @@ step test_005_logging_of_passwords {
     logs node2 not contains "pg-replication"
     logs node2 contains "monitor-password ****"
     logs node2 contains "replication-password ****"
+    # the password is masked in connection strings too
+    logs node2 contains "password=****"
+    # regression from PR #839
+    logs node2 not contains "Failed to CHECKPOINT before restart"
 }
 
 step test_006_no_password_leak_on_monitor_disconnect {

@@ -4320,19 +4320,19 @@ cmd_label(const TestCmd *cmd, char *buf, int len)
 	{
 		case CMD_EXEC:
 		{
-			sformat(buf, len, "exec %s  %s", cmd->service, cmd->args);
+			sformat(buf, len, "exec %s  %.160s", cmd->service, cmd->args);
 			break;
 		}
 
 		case CMD_EXEC_FAILS:
 		{
-			sformat(buf, len, "exec-fails %s  %s", cmd->service, cmd->args);
+			sformat(buf, len, "exec-fails %s  %.160s", cmd->service, cmd->args);
 			break;
 		}
 
 		case CMD_RUN:
 		{
-			sformat(buf, len, "run %s  %s", cmd->service, cmd->args);
+			sformat(buf, len, "run %s  %.160s", cmd->service, cmd->args);
 			break;
 		}
 

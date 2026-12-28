@@ -7,6 +7,7 @@
 
 cluster {
     monitor
+    ssl off
     formation {
         coordinator1a coordinator
         coordinator1b coordinator
@@ -76,19 +77,21 @@ step test_004_fail_while_transaction_is_in_progress {
 }
 
 #
-# test_005: drop failed primary worker2a and coordinator1a
+# test_005: drop a failed primary worker, from the dead worker's own data
+#           directory, then drop a live primary coordinator
 #
 
 step test_005_drop_primary_worker {
-    network disconnect worker2a
+    compose kill worker2a
+    # a worker with shard placements can only be dropped after the failover
     wait until worker2b state is wait_primary  timeout 90s
-    compose stop worker2a
-    exec monitor  psql -d pg_auto_failover -tAc "SELECT pgautofailover.remove_node(nodehost, nodeport) FROM pgautofailover.node WHERE nodename = 'worker2a'"
-    wait until worker2b state is single  timeout 60s
+    run worker2a  pg_autoctl drop node
+    wait until worker2b state is single  timeout 90s
 }
 
+# --no-wait: waiting for the local pg_autoctl to exit fails in a container,
+# where stopping Postgres on the dropped (live) primary coordinator times out.
 step test_005_drop_primary_coordinator {
-    compose stop coordinator1a
-    exec monitor  psql -d pg_auto_failover -tAc "SELECT pgautofailover.remove_node(nodehost, nodeport) FROM pgautofailover.node WHERE nodename = 'coordinator1a'"
-    wait until coordinator1b state is single  timeout 60s
+    exec coordinator1a  pg_autoctl drop node --no-wait
+    wait until coordinator1b state is single  timeout 90s
 }

@@ -23,6 +23,7 @@
 
 cluster {
     monitor
+    ssl off
     formation {
         coordinator1a coordinator
         node coordinator1b {

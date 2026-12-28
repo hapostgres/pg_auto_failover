@@ -37,21 +37,10 @@ teardown {
 }
 
 #
-# test_002_stop_postgres from the Python predecessor is intentionally not
-# ported here.  In Python it stops node1's Postgres while node1 is still a
-# lone "single" node (node2 doesn't exist yet at that point in the test
-# sequence), so the keeper's local "ensure" restart never races against a
-# synchronous secondary.  This spec's setup{} brings up all three nodes
-# upfront, so node1 already has a synchronous secondary (node2) by the time
-# any step runs; stopping node1's Postgres there (bypassing pg_autoctl,
-# e.g. a raw pg_ctl stop) reliably triggers a real failover (node1 primary
-# -> draining -> demoted, node2 -> primary) rather than a quiet local
-# self-heal — that scenario is already covered, via a different mechanism
-# (a graceful SIGTERM-driven maintenance handoff rather than an unexpected
-# Postgres death), by test_010/test_012 (compose stop, see the comment
-# there).  ensure.pgaf's test_003_init_secondary covers the true "external
-# stop, keeper self-heals" case on a standby, where it doesn't trigger a
-# failover.
+# test_001 (default node name, renaming) and test_002_stop_postgres from the
+# Python predecessor are ported in create_run.pgaf, not here.  This spec's
+# setup{} brings up node1 and node2 upfront, so there is never a lone "single"
+# node to stop Postgres on without triggering a failover.
 #
 
 #
@@ -82,22 +71,22 @@ step test_003_show_state_local_is_read_only {
 #
 
 step test_004_init_secondary {
-    sql node1 { SHOW synchronous_standby_names; }
-    expect { ANY 1 (pgautofailover_standby_2) }
+    sql node1 { SELECT '[' || current_setting('synchronous_standby_names') || ']'; }
+    expect { [ANY 1 (pgautofailover_standby_2)] }
+    exec node1  pg_autoctl show standby-names
+    expect { 'ANY 1 (pgautofailover_standby_2)' }
     sql node1 {
-        SELECT slot_name
+        SELECT '[' || coalesce(string_agg(slot_name, ',' ORDER BY slot_name), '') || ']'
         FROM pg_replication_slots
-        WHERE slot_name ~ '^pgautofailover_standby_' AND slot_type = 'physical'
-        ORDER BY slot_name;
+        WHERE slot_name ~ '^pgautofailover_standby_' AND slot_type = 'physical';
     }
-    expect { pgautofailover_standby_2 }
+    expect { [pgautofailover_standby_2] }
     sql node2 {
-        SELECT slot_name
+        SELECT '[' || coalesce(string_agg(slot_name, ',' ORDER BY slot_name), '') || ']'
         FROM pg_replication_slots
-        WHERE slot_name ~ '^pgautofailover_standby_' AND slot_type = 'physical'
-        ORDER BY slot_name;
+        WHERE slot_name ~ '^pgautofailover_standby_' AND slot_type = 'physical';
     }
-    expect { pgautofailover_standby_1 }
+    expect { [pgautofailover_standby_1] }
 }
 
 #
@@ -141,8 +130,10 @@ step test_007_004_maintenance_primary_allow_failover {
     wait until node1 state is maintenance
         and node2 state is wait_primary
         timeout 60s
-    sql node2 { SHOW synchronous_standby_names; }
-    expect {  }
+    sql node2 { SELECT '[' || current_setting('synchronous_standby_names') || ']'; }
+    expect { [] }
+    exec node2  pg_autoctl show standby-names
+    expect { '' }
 }
 
 step test_007_005_disable_maintenance {
@@ -150,8 +141,10 @@ step test_007_005_disable_maintenance {
     wait until node1 state is secondary
         and node2 state is primary
         timeout 90s
-    sql node2 { SHOW synchronous_standby_names; }
-    expect { ANY 1 (pgautofailover_standby_1) }
+    sql node2 { SELECT '[' || current_setting('synchronous_standby_names') || ']'; }
+    expect { [ANY 1 (pgautofailover_standby_1)] }
+    exec node2  pg_autoctl show standby-names
+    expect { 'ANY 1 (pgautofailover_standby_1)' }
 }
 
 #
@@ -177,8 +170,10 @@ step test_008_002_disable_maintenance_secondary {
     wait until node1 state is secondary
         and node2 state is primary
         timeout 90s
-    sql node2 { SHOW synchronous_standby_names; }
-    expect { ANY 1 (pgautofailover_standby_1) }
+    sql node2 { SELECT '[' || current_setting('synchronous_standby_names') || ']'; }
+    expect { [ANY 1 (pgautofailover_standby_1)] }
+    exec node2  pg_autoctl show standby-names
+    expect { 'ANY 1 (pgautofailover_standby_1)' }
 }
 
 #
@@ -191,27 +186,20 @@ step test_009_failback {
     wait until node2 state is secondary
         and node1 state is primary
         timeout 90s
-    sql node1 { SHOW synchronous_standby_names; }
-    expect { ANY 1 (pgautofailover_standby_2) }
+    sql node1 { SELECT '[' || current_setting('synchronous_standby_names') || ']'; }
+    expect { [ANY 1 (pgautofailover_standby_2)] }
+    exec node1  pg_autoctl show standby-names
+    expect { 'ANY 1 (pgautofailover_standby_2)' }
 }
 
 #
-# test_010: stop node1 (primary) via compose stop — a plain SIGTERM to
-#           pg_autoctl, which now drives a graceful maintenance handoff: the
-#           keeper calls start_maintenance() on its own behalf, transitions
-#           primary -> prepare_maintenance -> maintenance (stopping Postgres
-#           as part of that), and node2 is promoted the same way it would be
-#           for an operator-run `pg_autoctl enable maintenance
-#           --allow-failover`.  This is a graceful process-level stop, not a
-#           network partition (partition detection has its own dedicated
-#           test: see test_021-023 below, ported from ifdown()/ifup()), and
-#           it no longer matches the Python predecessor's node1.fail(),
-#           which now defaults to SIGQUIT to simulate a hard crash instead.
+# test_010: kill node1 (primary) with SIGKILL, container and all: a hard
+#           crash, as in the Python predecessor's node1.fail().  node2 is
+#           promoted to wait_primary.
 #
 
 step test_010_fail_primary {
-    compose stop node1
-    # 60s: compose stop can be slow on shared CI runners
+    compose kill node1
     wait until node1 stopped  timeout 60s
     wait until node2 state is wait_primary  timeout 120s
 }
@@ -239,8 +227,10 @@ step test_012_start_node1_again {
     wait until node2 state is primary
         and node1 state is secondary
         timeout 90s
-    sql node2 { SHOW synchronous_standby_names; }
-    expect { ANY 1 (pgautofailover_standby_1) }
+    sql node2 { SELECT '[' || current_setting('synchronous_standby_names') || ']'; }
+    expect { [ANY 1 (pgautofailover_standby_1)] }
+    exec node2  pg_autoctl show standby-names
+    expect { 'ANY 1 (pgautofailover_standby_1)' }
 }
 
 #
@@ -263,20 +253,20 @@ step test_014_writes_to_node1_fail {
 }
 
 #
-# test_015: stop node1 (secondary) via compose stop — Postgres shuts down
-#           cleanly.  node2 enters wait_primary because its sync standby
+# test_015: kill node1 (secondary), a hard crash.  node2 enters wait_primary because its sync standby
 #           disappeared (number_sync_standbys=1).
 #
 
 step test_015_fail_secondary {
-    compose stop node1
-    # 60s: compose stop can be slow on shared CI runners
+    compose kill node1
     wait until node1 stopped  timeout 60s
     wait until node2 state is wait_primary  timeout 60s
 }
 
 #
-# test_016: restart node1, let it rejoin, then drop it with --no-wait.
+# test_016: restart node1, let it rejoin, then drop it with --no-wait (here
+#           pg_autoctl is the container's PID 1, so a waiting "drop node" takes
+#           the exec down with the container; create_run.pgaf covers it).
 #           node2 becomes single.  Verify no stale replication slots remain
 #           on node2 after the drop (pg_auto_failover must clean them up).
 #
@@ -291,12 +281,11 @@ step test_016_drop_secondary {
     wait until node1 stopped  timeout 60s
     wait until node2 state is single  timeout 90s
     sql node2 {
-        SELECT slot_name
+        SELECT '[' || coalesce(string_agg(slot_name, ',' ORDER BY slot_name), '') || ']'
         FROM pg_replication_slots
-        WHERE slot_name ~ '^pgautofailover_standby_' AND slot_type = 'physical'
-        ORDER BY slot_name;
+        WHERE slot_name ~ '^pgautofailover_standby_' AND slot_type = 'physical';
     }
-    expect {  }
+    expect { [] }
 }
 
 #
@@ -319,22 +308,22 @@ step test_019_run_secondary {
     wait until node3 state is secondary
         and node2 state is primary
         timeout 120s
-    sql node2 { SHOW synchronous_standby_names; }
-    expect { ANY 1 (pgautofailover_standby_3) }
+    sql node2 { SELECT '[' || current_setting('synchronous_standby_names') || ']'; }
+    expect { [ANY 1 (pgautofailover_standby_3)] }
+    exec node2  pg_autoctl show standby-names
+    expect { 'ANY 1 (pgautofailover_standby_3)' }
     sql node2 {
-        SELECT slot_name
+        SELECT '[' || coalesce(string_agg(slot_name, ',' ORDER BY slot_name), '') || ']'
         FROM pg_replication_slots
-        WHERE slot_name ~ '^pgautofailover_standby_' AND slot_type = 'physical'
-        ORDER BY slot_name;
+        WHERE slot_name ~ '^pgautofailover_standby_' AND slot_type = 'physical';
     }
-    expect { pgautofailover_standby_3 }
+    expect { [pgautofailover_standby_3] }
     sql node3 {
-        SELECT slot_name
+        SELECT '[' || coalesce(string_agg(slot_name, ',' ORDER BY slot_name), '') || ']'
         FROM pg_replication_slots
-        WHERE slot_name ~ '^pgautofailover_standby_' AND slot_type = 'physical'
-        ORDER BY slot_name;
+        WHERE slot_name ~ '^pgautofailover_standby_' AND slot_type = 'physical';
     }
-    expect { pgautofailover_standby_2 }
+    expect { [pgautofailover_standby_2] }
 }
 
 #
@@ -349,42 +338,42 @@ step test_020_multiple_manual_failover_verify_replication_slots {
     wait until node3 state is primary
         and node2 state is secondary
         timeout 90s
-    sql node3 { SHOW synchronous_standby_names; }
-    expect { ANY 1 (pgautofailover_standby_2) }
+    sql node3 { SELECT '[' || current_setting('synchronous_standby_names') || ']'; }
+    expect { [ANY 1 (pgautofailover_standby_2)] }
+    exec node3  pg_autoctl show standby-names
+    expect { 'ANY 1 (pgautofailover_standby_2)' }
     sql node3 {
-        SELECT slot_name
+        SELECT '[' || coalesce(string_agg(slot_name, ',' ORDER BY slot_name), '') || ']'
         FROM pg_replication_slots
-        WHERE slot_name ~ '^pgautofailover_standby_' AND slot_type = 'physical'
-        ORDER BY slot_name;
+        WHERE slot_name ~ '^pgautofailover_standby_' AND slot_type = 'physical';
     }
-    expect { pgautofailover_standby_2 }
+    expect { [pgautofailover_standby_2] }
     sql node2 {
-        SELECT slot_name
+        SELECT '[' || coalesce(string_agg(slot_name, ',' ORDER BY slot_name), '') || ']'
         FROM pg_replication_slots
-        WHERE slot_name ~ '^pgautofailover_standby_' AND slot_type = 'physical'
-        ORDER BY slot_name;
+        WHERE slot_name ~ '^pgautofailover_standby_' AND slot_type = 'physical';
     }
-    expect { pgautofailover_standby_3 }
+    expect { [pgautofailover_standby_3] }
     exec node2  pg_autoctl perform promotion
     wait until node2 state is primary
         and node3 state is secondary
         timeout 90s
-    sql node2 { SHOW synchronous_standby_names; }
-    expect { ANY 1 (pgautofailover_standby_3) }
+    sql node2 { SELECT '[' || current_setting('synchronous_standby_names') || ']'; }
+    expect { [ANY 1 (pgautofailover_standby_3)] }
+    exec node2  pg_autoctl show standby-names
+    expect { 'ANY 1 (pgautofailover_standby_3)' }
     sql node2 {
-        SELECT slot_name
+        SELECT '[' || coalesce(string_agg(slot_name, ',' ORDER BY slot_name), '') || ']'
         FROM pg_replication_slots
-        WHERE slot_name ~ '^pgautofailover_standby_' AND slot_type = 'physical'
-        ORDER BY slot_name;
+        WHERE slot_name ~ '^pgautofailover_standby_' AND slot_type = 'physical';
     }
-    expect { pgautofailover_standby_3 }
+    expect { [pgautofailover_standby_3] }
     sql node3 {
-        SELECT slot_name
+        SELECT '[' || coalesce(string_agg(slot_name, ',' ORDER BY slot_name), '') || ']'
         FROM pg_replication_slots
-        WHERE slot_name ~ '^pgautofailover_standby_' AND slot_type = 'physical'
-        ORDER BY slot_name;
+        WHERE slot_name ~ '^pgautofailover_standby_' AND slot_type = 'physical';
     }
-    expect { pgautofailover_standby_2 }
+    expect { [pgautofailover_standby_2] }
 }
 
 #
@@ -399,8 +388,10 @@ step test_020_multiple_manual_failover_verify_replication_slots {
 
 step test_021_ifdown_primary {
     wait until node2 state is primary  timeout 30s
-    sql node2 { SHOW synchronous_standby_names; }
-    expect { ANY 1 (pgautofailover_standby_3) }
+    sql node2 { SELECT '[' || current_setting('synchronous_standby_names') || ']'; }
+    expect { [ANY 1 (pgautofailover_standby_3)] }
+    exec node2  pg_autoctl show standby-names
+    expect { 'ANY 1 (pgautofailover_standby_3)' }
     network disconnect node2
 }
 
@@ -418,8 +409,13 @@ step test_022_detect_network_partition {
     # (20s timeout + loop iteration + Postgres shutdown ≈ 30s worst-case).
     sleep 30s
     exec-fails node2  pg_autoctl inspect pgsetup ready
-    sql node3 { SHOW synchronous_standby_names; }
-    expect {  }
+    # the keeper's own state file, not only the monitor's assignment
+    exec node2  pg_autoctl inspect fsm state
+    expect { "current_role": "demote_timeout" }
+    sql node3 { SELECT '[' || current_setting('synchronous_standby_names') || ']'; }
+    expect { [] }
+    exec node3  pg_autoctl show standby-names
+    expect { '' }
 }
 
 step test_023_ifup_old_primary {
@@ -427,8 +423,10 @@ step test_023_ifup_old_primary {
     wait until node2 state is secondary
         and node3 state is primary
         timeout 90s
-    sql node3 { SHOW synchronous_standby_names; }
-    expect { ANY 1 (pgautofailover_standby_2) }
+    sql node3 { SELECT '[' || current_setting('synchronous_standby_names') || ']'; }
+    expect { [ANY 1 (pgautofailover_standby_2)] }
+    exec node3  pg_autoctl show standby-names
+    expect { 'ANY 1 (pgautofailover_standby_2)' }
 }
 
 #

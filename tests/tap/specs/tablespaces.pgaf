@@ -90,24 +90,29 @@ step test_003_tablespace_b_while_streaming {
 #
 
 step test_004_failover {
+    # as in the predecessor's Makefile: pollute node2's data directory before
+    # it is promoted, so that pg_rewind of node1 has something to trip on
+    exec node2  mkdir /var/lib/postgres/pgaf/base/1/99999999
     perform failover
     wait until node2 state is primary  timeout 90s
     sql node2 { INSERT INTO t2 VALUES (7); }
     sql node1 { SELECT * FROM t2 ORDER BY i; }
     expect { { 3 } { 4 } { 7 } }
+    wait until node1 state is secondary  timeout 120s
     sql node2 { INSERT INTO t3 VALUES (8); }
     sql node1 { SELECT * FROM t3 ORDER BY i; }
     expect { { 5 } { 6 } { 8 } }
 }
 
 #
-# test_005: network partition — disconnect node1 (now secondary).
+# test_005: freeze every process on node1 (now secondary), like "docker
+# compose pause" in the predecessor.
 # While node2 is in wait_primary, create tablespace extended_c and write
 # to all three tablespace tables.
 #
 
-step test_005_network_partition {
-    network disconnect node1
+step test_005_pause_secondary {
+    exec node1  sh -c 'kill -STOP -1'
     wait until node2 state is wait_primary  timeout 90s
     sql node2 {
         CREATE TABLESPACE extended_c LOCATION '/extra_volumes/extended_c';
@@ -119,13 +124,13 @@ step test_005_network_partition {
 }
 
 #
-# test_006: reconnect node1.  pg_rewind copies WAL from node2, which
+# test_006: unfreeze node1.  pg_rewind copies WAL from node2, which
 # includes the extended_c tablespace directory.  After convergence node1
 # must see all writes that happened during the partition.
 #
 
 step test_006_node1_rejoins {
-    network connect node1
+    exec node1  sh -c 'kill -CONT -1'
     wait until node1 state is secondary
         and node2 state is primary
         timeout 90s

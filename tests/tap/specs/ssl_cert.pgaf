@@ -37,10 +37,9 @@ teardown {
 
 step test_000_create_monitor {
     exec monitor  pg_autoctl inspect pgsetup wait
-    sql monitor { SHOW ssl; }
-    expect { on }
-    exec monitor  pg_autoctl config get ssl.sslmode
-    expect { verify-ca }
+    exec monitor  sh /etc/pgaf/specs/check_ssl.sh monitor on verify-ca /var/lib/postgres/server.key /var/lib/postgres/server.crt /etc/pgaf/ssl/ca.crt
+    # the server certificate chain verifies against the root CA
+    exec node1  bash -c 'openssl s_client -starttls postgres -connect monitor:5432 -showcerts -CAfile /etc/pgaf/ssl/ca.crt -verify_return_error < /dev/null'
 }
 
 #
@@ -49,10 +48,7 @@ step test_000_create_monitor {
 
 step test_001_init_primary {
     wait until node1 state is primary  timeout 60s
-    sql node1 { SHOW ssl; }
-    expect { on }
-    exec node1  pg_autoctl config get ssl.sslmode
-    expect { verify-ca }
+    exec node1  sh /etc/pgaf/specs/check_ssl.sh primary on verify-ca /var/lib/postgres/server.key /var/lib/postgres/server.crt /etc/pgaf/ssl/ca.crt
 }
 
 #
@@ -72,10 +68,7 @@ step test_003_init_secondary {
     wait until node2 state is secondary
         and node1 state is primary
         timeout 90s
-    sql node2 { SHOW ssl; }
-    expect { on }
-    exec node2  pg_autoctl config get ssl.sslmode
-    expect { verify-ca }
+    exec node2  sh /etc/pgaf/specs/check_ssl.sh standby on verify-ca /var/lib/postgres/server.key /var/lib/postgres/server.crt /etc/pgaf/ssl/ca.crt
 }
 
 #
@@ -84,4 +77,9 @@ step test_003_init_secondary {
 
 step test_004_failover {
     perform failover
+    wait until node2 state is primary
+        and node1 state is secondary
+        timeout 90s
+    sql node2 { SELECT * FROM t1 ORDER BY a; }
+    expect { { 1 } { 2 } }
 }

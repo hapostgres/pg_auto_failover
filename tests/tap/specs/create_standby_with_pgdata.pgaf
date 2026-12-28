@@ -3,9 +3,10 @@
 # test_003/004/005: verify that registering a node whose PGDATA was created by
 # a separate initdb (different system_identifier) is rejected by the monitor.
 #
-# test_006: start node3 via pg_autoctl node start; pg_autoctl detects the
-# pre-existing pg_basebackup PGDATA and sets up streaming replication without
-# running another pg_basebackup (skipBaseBackup path in fsm_init_standby).
+# test_006: copy node1's PGDATA to node3 with pg_basebackup, then start node3
+# via pg_autoctl node start; pg_autoctl detects the pre-existing PGDATA and
+# sets up streaming replication without running another base backup
+# (skipBaseBackup path in fsm_init_standby).
 #
 # Both node2 and node3 are declared create and launch deferred: their containers sleep
 # until a step explicitly calls pg_autoctl node start (which rewrites the ini
@@ -62,10 +63,16 @@ step test_005_cleanup_after_failure {
 }
 
 step test_006_init_secondary {
+    # deploy node3's PGDATA from a copy of node1, as a backup tool would
+    exec node1  sh -c 'echo "host replication docker samenet trust" >> $PGDATA/pg_hba.conf && pg_ctl reload'
+    exec node3  sh -c 'pg_basebackup -h node1 -U docker -D $PGDATA'
     exec node3  pg_autoctl node start /etc/pgaf/node.ini
     wait until node3 state is secondary
         and node1 state is primary
         timeout 90s
+    logs node3 contains "Skipping base backup to use pre-existing PGDATA"
+    sql node3 { SELECT * FROM t1 ORDER BY a; }
+    expect { { 1 } { 2 } }
 }
 
 #

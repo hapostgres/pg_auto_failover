@@ -8,41 +8,54 @@
 
 cluster {
     monitor
+    ssl off
     formation {
         coordinator1a coordinator
-        coordinator1b coordinator
+        coordinator1b coordinator create and launch deferred
         node coordinator1c {
             coordinator
+            create and launch deferred
             candidate-priority 0
             replication-quorum false
         }
-        worker1a worker group 1
-        worker1b worker group 1
+        worker1a worker group 1 create and launch deferred
+        worker1b worker group 1 create and launch deferred
         node worker1c {
             worker group 1
+            create and launch deferred
             candidate-priority 0
             replication-quorum false
         }
-        worker2a worker group 2
-        worker2b worker group 2
+        worker2a worker group 2 create and launch deferred
+        worker2b worker group 2 create and launch deferred
         node worker2c {
             worker group 2
+            create and launch deferred
             candidate-priority 0
             replication-quorum false
         }
     }
 }
 
+# Nodes are started one at a time, so that node ids are 1 to 9 in this order.
 setup {
-    wait until primary, secondary in group 0  timeout 90s
-    wait until primary, secondary in group 1  timeout 90s
-    wait until primary, secondary in group 2  timeout 90s
-    wait until coordinator1c state is secondary  timeout 90s
-    wait until worker1c state is secondary  timeout 90s
-    wait until worker2c state is secondary  timeout 90s
-    promote coordinator1a
-    promote worker1a
-    promote worker2a
+    wait until coordinator1a state is single  timeout 120s
+    exec coordinator1b  pg_autoctl node start /etc/pgaf/node.ini
+    wait until coordinator1b state is secondary  timeout 120s
+    exec coordinator1c  pg_autoctl node start /etc/pgaf/node.ini
+    wait until coordinator1c state is secondary  timeout 120s
+    exec worker1a  pg_autoctl node start /etc/pgaf/node.ini
+    wait until worker1a state is single  timeout 120s
+    exec worker1b  pg_autoctl node start /etc/pgaf/node.ini
+    wait until worker1b state is secondary  timeout 120s
+    exec worker1c  pg_autoctl node start /etc/pgaf/node.ini
+    wait until worker1c state is secondary  timeout 120s
+    exec worker2a  pg_autoctl node start /etc/pgaf/node.ini
+    wait until worker2a state is single  timeout 120s
+    exec worker2b  pg_autoctl node start /etc/pgaf/node.ini
+    wait until worker2b state is secondary  timeout 120s
+    exec worker2c  pg_autoctl node start /etc/pgaf/node.ini
+    wait until worker2c state is secondary  timeout 120s
 }
 
 teardown {
@@ -60,6 +73,8 @@ step test_001_init_coordinator {
         timeout 90s
     exec coordinator1c  pg_autoctl get node candidate-priority
     expect { 0 }
+    # like the Python test, run Citus with --no-ssl
+    exec coordinator1a  sh -c 'test -f "$PGDATA/PG_VERSION" && test ! -f "$PGDATA/server.key"'
 }
 
 #
@@ -78,6 +93,14 @@ step test_002_init_workers {
     expect { 0 }
     exec worker2c  pg_autoctl get node candidate-priority
     expect { 0 }
+    sql worker1a { SHOW synchronous_standby_names; }
+    expect { ANY 1 (pgautofailover_standby_5) }
+    exec worker1a  pg_autoctl show standby-names --group 1
+    expect { 'ANY 1 (pgautofailover_standby_5)' }
+    sql worker2a { SHOW synchronous_standby_names; }
+    expect { ANY 1 (pgautofailover_standby_8) }
+    exec worker2a  pg_autoctl show standby-names --group 2
+    expect { 'ANY 1 (pgautofailover_standby_8)' }
 }
 
 #
@@ -94,17 +117,57 @@ step test_003_001_create_distributed_table {
     expect { { 1 } { 2 } }
 }
 
+# the async standbys have the data too
+step test_003_002_all_workers_have_data {
+    sleep 3s
+    sql worker1a {
+        SELECT '[' || string_agg(a::text, ',' ORDER BY a) || ']'
+          FROM (SELECT a FROM t1_102008 UNION ALL SELECT a FROM t1_102010) s;
+    }
+    expect { [1] }
+    sql worker1b {
+        SELECT '[' || string_agg(a::text, ',' ORDER BY a) || ']'
+          FROM (SELECT a FROM t1_102008 UNION ALL SELECT a FROM t1_102010) s;
+    }
+    expect { [1] }
+    sql worker1c {
+        SELECT '[' || string_agg(a::text, ',' ORDER BY a) || ']'
+          FROM (SELECT a FROM t1_102008 UNION ALL SELECT a FROM t1_102010) s;
+    }
+    expect { [1] }
+    sql worker2a {
+        SELECT '[' || string_agg(a::text, ',' ORDER BY a) || ']'
+          FROM (SELECT a FROM t1_102009 UNION ALL SELECT a FROM t1_102011) s;
+    }
+    expect { [2] }
+    sql worker2b {
+        SELECT '[' || string_agg(a::text, ',' ORDER BY a) || ']'
+          FROM (SELECT a FROM t1_102009 UNION ALL SELECT a FROM t1_102011) s;
+    }
+    expect { [2] }
+    sql worker2c {
+        SELECT '[' || string_agg(a::text, ',' ORDER BY a) || ']'
+          FROM (SELECT a FROM t1_102009 UNION ALL SELECT a FROM t1_102011) s;
+    }
+    expect { [2] }
+}
+
 #
 # test_004: fail worker2a, reads for worker1 still work via coordinator
 #
 
 step test_004_001_fail_worker2 {
-    network disconnect worker2a
+    compose kill worker2a
 }
 
 step test_004_002_writes_via_coordinator_to_worker2_fail {
     sql coordinator1a { INSERT INTO t1 VALUES (3); }
-    expect error 
+    expect error
+}
+
+step test_004_003_reads_for_worker1_via_coordinator_work {
+    sql coordinator1a { SELECT a FROM t1 WHERE a = 1; }
+    expect { { 1 } }
 }
 
 step test_004_004_wait_for_failover {
@@ -113,6 +176,10 @@ step test_004_004_wait_for_failover {
         timeout 90s
     exec worker2c  pg_autoctl get node candidate-priority
     expect { 0 }
+    sql worker2b { SHOW synchronous_standby_names; }
+    expect {  }
+    exec worker2b  pg_autoctl show standby-names --group 2
+    expect { '' }
 }
 
 step test_004_005_writes_via_coordinator_succeed_after_failover {
@@ -139,10 +206,14 @@ step test_006_writes_to_coordinator_succeed {
 #
 
 step test_007_start_worker2a_again {
-    network connect worker2a
+    compose start worker2a
     wait until worker2a state is secondary
         and worker2b state is primary
-        timeout 90s
+        timeout 180s
+    sql worker2b { SHOW synchronous_standby_names; }
+    expect { ANY 1 (pgautofailover_standby_7) }
+    exec worker2b  pg_autoctl show standby-names --group 2
+    expect { 'ANY 1 (pgautofailover_standby_7)' }
 }
 
 step test_008_read_from_workers_via_coordinator {
@@ -155,10 +226,14 @@ step test_008_read_from_workers_via_coordinator {
 #
 
 step test_009_fail_worker2b {
-    network disconnect worker2b
+    compose kill worker2b
     wait until worker2a state is wait_primary
         and worker2c state is secondary
         timeout 90s
+    sql worker2a { SHOW synchronous_standby_names; }
+    expect {  }
+    exec worker2a  pg_autoctl show standby-names --group 2
+    expect { '' }
 }
 
 step test_010_read_from_workers_via_coordinator {
@@ -171,8 +246,22 @@ step test_010_read_from_workers_via_coordinator {
 #
 
 step test_011_start_worker2b_again {
-    network connect worker2b
+    compose start worker2b
     wait until worker2b state is secondary
         and worker2a state is primary
-        timeout 90s
+        timeout 180s
+    sql worker2a { SHOW synchronous_standby_names; }
+    expect { ANY 1 (pgautofailover_standby_8) }
+    exec worker2a  pg_autoctl show standby-names --group 2
+    expect { 'ANY 1 (pgautofailover_standby_8)' }
+}
+
+step test_012_drop_table {
+    exec coordinator1a  sh -c 'for i in $(seq 1 30); do n=$(psql -U docker -d demo -tAc "SELECT count(*) FROM pg_dist_node WHERE metadatasynced = false AND isactive = true"); [ "$n" = "0" ] && exit 0; sleep 2; done; exit 1'
+    sql coordinator1a {
+        CREATE OR REPLACE FUNCTION public.wait_until_metadata_sync(timeout
+        INTEGER DEFAULT 15000) RETURNS void LANGUAGE C STRICT AS 'citus';
+    }
+    sql coordinator1a { SELECT public.wait_until_metadata_sync(); }
+    sql coordinator1a { DROP TABLE t1; }
 }
