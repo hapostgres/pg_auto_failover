@@ -293,7 +293,9 @@ class QueryRunner:
             if not autocommit:
                 conn.commit()
         except Exception:
-            if not autocommit:
+            # a rollback on a lost connection raises InterfaceError, which
+            # would hide the OperationalError that callers retry on
+            if not autocommit and not conn.closed:
                 conn.rollback()
             raise
         finally:
@@ -466,6 +468,23 @@ class PGNode(QueryRunner):
                     % (self.datadir, e)
                 )
                 time.sleep(0.5)
+
+    def wait_until_replayed(self, primary, timeout=30):
+        """
+        Waits until this standby has replayed everything that the primary has
+        flushed so far. Synchronous replication does not wait for replay, and
+        standbys outside of the quorum are not waited for at all.
+        """
+        ((lsn,),) = primary.run_sql_query("select pg_current_wal_flush_lsn()")
+        query = "select coalesce(pg_last_wal_replay_lsn() >= %s, false)"
+        deadline = dt.datetime.now() + dt.timedelta(seconds=timeout)
+
+        while self.run_sql_query(query, lsn) != [(True,)]:
+            if dt.datetime.now() >= deadline:
+                raise Exception(
+                    "%s did not replay up to %s" % (self.datadir, lsn)
+                )
+            time.sleep(0.1)
 
     def citus_run_ddl_after_sync(self, query, timeout=60):
         """
