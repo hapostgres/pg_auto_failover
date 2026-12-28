@@ -564,8 +564,11 @@ coordinator_update_node_prepare(Coordinator *coordinator, Keeper *keeper)
 	 * hang in CI when the coordinator itself just finished its own failover and
 	 * had in-flight distributed transactions.
 	 *
-	 * lock_timeout fires if the lock isn't acquired within the cooldown window.
-	 * statement_timeout is a backstop for the whole call (2× cooldown) in case
+	 * With force => true, Citus itself terminates the backends that block us,
+	 * once lock_cooldown has elapsed. Our timeouts must leave it the time to do
+	 * so: a lock_timeout equal to the cooldown cancels the statement first, and
+	 * then every retry fails the same way. So lock_timeout is 2x the cooldown,
+	 * and statement_timeout is a backstop for the whole call at 3x, in case
 	 * something else inside master_update_node stalls after acquiring the lock.
 	 * Both are SET LOCAL so they are automatically reset at transaction end and
 	 * do not affect other uses of this connection.
@@ -578,8 +581,8 @@ coordinator_update_node_prepare(Coordinator *coordinator, Keeper *keeper)
 	sformat(sql, sizeof(sql),
 			"SET LOCAL lock_timeout = '%dms'; "
 			"SET LOCAL statement_timeout = '%dms'",
-			lockCooldown,
-			lockCooldown * 2);
+			lockCooldown * 2,
+			lockCooldown * 3);
 
 	if (!pgsql_execute(pgsql, sql))
 	{
