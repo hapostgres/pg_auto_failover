@@ -6856,14 +6856,15 @@ PromoteSelectedNode(GroupStateContext *ctx,
 	 * that the election is done, it's time to reset the primary priority back
 	 * to its former value.
 	 *
-	 * As the primaryNode parameter might be NULL, we loop over all the
-	 * candidates and reset any negative priority found in the list.
+	 * The penalized primary is not necessarily part of the candidate list: it
+	 * only gets there once it has reported its LSN, and an election may well
+	 * complete before that happens. A priority left negative would exclude the
+	 * node from every later election, so loop over all the nodes in the group.
 	 */
-	if (candidateList->candidateNodesGroupList != NULL)
 	{
 		ListCell *nodeCell = NULL;
 
-		foreach(nodeCell, candidateList->candidateNodesGroupList)
+		foreach(nodeCell, ctx->groupNodeList)
 		{
 			AutoFailoverNode *node = (AutoFailoverNode *) lfirst(nodeCell);
 
