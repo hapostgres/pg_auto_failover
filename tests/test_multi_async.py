@@ -94,6 +94,15 @@ def test_003_add_standby():
 
 
 def test_004_set_async():
+    # Wait for all nodes to fully settle before changing number_sync_standbys.
+    # The monitor keeps node1's goal state at "apply_settings" until all
+    # secondaries acknowledge the new synchronous_standby_names; the monitor
+    # rejects set_number_sync_standbys while the primary goal state is
+    # "apply_settings".
+    assert node2.wait_until_state(target_state="secondary")
+    assert node3.wait_until_state(target_state="secondary")
+    assert node1.wait_until_state(target_state="primary")
+
     # now we set the whole formation to async
     node1.set_number_sync_standbys(0)
     eq_(node1.get_number_sync_standbys(), 0)
