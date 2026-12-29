@@ -48,6 +48,9 @@ select formationid, nodename, goalstate, reportedstate
 
 table pgautofailover.formation;
 
+-- should fail, naming the primary and its states: it is not settled yet
+select pgautofailover.perform_failover();
+
 -- dump the pgautofailover.node table, omitting the timely columns
   select formationid, nodeid, groupid, nodehost, nodeport,
          goalstate, reportedstate, reportedpgisrunning, reportedrepstate

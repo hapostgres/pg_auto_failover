@@ -123,6 +123,11 @@ dbname               | postgres
 opt_secondary        | t
 number_sync_standbys | 1
 
+-- should fail, naming the primary and its states: it is not settled yet
+select pgautofailover.perform_failover();
+ERROR:  cannot fail over: primary node 1 "node_1" (localhost:9876) has reported state "wait_primary" and is assigned state "wait_primary"
+DETAIL:  A failover requires the primary node to have reached state "primary".
+HINT:  Try again once the node has reached its assigned state.
 -- dump the pgautofailover.node table, omitting the timely columns
   select formationid, nodeid, groupid, nodehost, nodeport,
          goalstate, reportedstate, reportedpgisrunning, reportedrepstate

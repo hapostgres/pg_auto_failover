@@ -1422,6 +1422,32 @@ perform_failover(PG_FUNCTION_ARGS)
 			PG_RETURN_VOID();
 		}
 
+		/*
+		 * There might be a primary node that we can't failover from yet,
+		 * because it's in the middle of a state change: say which one and
+		 * why, rather than claiming that there is no primary.
+		 */
+		foreach(nodeCell, groupNodeList)
+		{
+			AutoFailoverNode *node = (AutoFailoverNode *) lfirst(nodeCell);
+
+			if (CanTakeWritesInState(node->goalState))
+			{
+				ereport(ERROR,
+						(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+						 errmsg("cannot fail over: primary " NODE_FORMAT
+								" has reported state \"%s\" and is assigned "
+								"state \"%s\"",
+								NODE_FORMAT_ARGS(node),
+								ReplicationStateGetName(node->reportedState),
+								ReplicationStateGetName(node->goalState)),
+						 errdetail("A failover requires the primary node to "
+								   "have reached state \"primary\"."),
+						 errhint("Try again once the node has reached its "
+								 "assigned state.")));
+			}
+		}
+
 		ereport(ERROR,
 				(errmsg("couldn't find the primary node in formation \"%s\", "
 						"group %d", formationId, groupId)));
