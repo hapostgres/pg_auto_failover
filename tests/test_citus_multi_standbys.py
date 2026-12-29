@@ -177,9 +177,11 @@ def test_003_002_all_workers_have_data():
     results = worker1a.run_sql_query(q1)
     eq_(results, r1)
 
+    worker1b.wait_until_replayed(worker1a)
     results = worker1b.run_sql_query(q1)
     eq_(results, r1)
 
+    worker1c.wait_until_replayed(worker1a)
     results = worker1c.run_sql_query(q1)
     eq_(results, r1)
 
@@ -189,9 +191,11 @@ def test_003_002_all_workers_have_data():
     results = worker2a.run_sql_query(q1)
     eq_(results, r2)
 
+    worker2b.wait_until_replayed(worker2a)
     results = worker2b.run_sql_query(q1)
     eq_(results, r2)
 
+    worker2c.wait_until_replayed(worker2a)
     results = worker2c.run_sql_query_retry(q1)
     eq_(results, r2)
 

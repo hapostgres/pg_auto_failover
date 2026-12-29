@@ -126,6 +126,14 @@ def test_004_003_add_three_standbys():
     assert node4.has_needed_replication_slots()
 
 
+def wait_until_primary_is_settled():
+    # set_number_sync_standbys is rejected while the goal state of the primary
+    # is "apply_settings", which can be the case even when its reported state
+    # is still "primary": check both.
+    assert node1.wait_until_assigned_state(target_state="primary")
+    assert node1.wait_until_state(target_state="primary")
+
+
 def test_005_number_sync_standbys():
     print()
 
@@ -136,12 +144,13 @@ def test_005_number_sync_standbys():
     assert node2.wait_until_state(target_state="secondary")
     assert node3.wait_until_state(target_state="secondary")
     assert node4.wait_until_state(target_state="secondary")
-    assert node1.wait_until_state(target_state="primary")
+    wait_until_primary_is_settled()
     assert node1.get_number_sync_standbys() == 1
     node1.set_number_sync_standbys(-1)
     assert node1.get_number_sync_standbys() == 1
 
     print("set number_sync_standbys = 2")
+    wait_until_primary_is_settled()
     assert node1.set_number_sync_standbys(2)
     assert node1.get_number_sync_standbys() == 2
 
@@ -149,6 +158,7 @@ def test_005_number_sync_standbys():
     node1.check_synchronous_standby_names(ssn)
 
     print("set number_sync_standbys = 0")
+    wait_until_primary_is_settled()
     assert node1.set_number_sync_standbys(0)
     assert node1.get_number_sync_standbys() == 0
 
@@ -156,6 +166,7 @@ def test_005_number_sync_standbys():
     node1.check_synchronous_standby_names(ssn)
 
     print("set number_sync_standbys = 1")
+    wait_until_primary_is_settled()
     assert node1.set_number_sync_standbys(1)
     assert node1.get_number_sync_standbys() == 1
 
@@ -165,6 +176,7 @@ def test_005_number_sync_standbys():
 
 
 def test_006_number_sync_standbys_trigger():
+    wait_until_primary_is_settled()
     assert node1.set_number_sync_standbys(2)
     assert node1.get_number_sync_standbys() == 2
 
