@@ -1467,6 +1467,7 @@ AddAutoFailoverNode(char *formationId,
 		" end, "
 		" $5, $6, $7, $8, $9, $10, $11, $13, $14 "
 		" FROM seq "
+		"ON CONFLICT (nodeid) DO NOTHING "
 		"RETURNING nodeid";
 
 	SPI_connect();
@@ -1474,6 +1475,21 @@ AddAutoFailoverNode(char *formationId,
 	int spiStatus = SPI_execute_with_args(insertQuery, argCount,
 										  argTypes, argValues, argNulls,
 										  false, 0);
+
+	/*
+	 * The desired_node_id comes from the state file of a node that might have
+	 * been registered to another monitor before, so it might be in use already
+	 * here. In that case, assign the next nodeid from our sequence instead.
+	 */
+	if (spiStatus == SPI_OK_INSERT_RETURNING && SPI_processed == 0)
+	{
+		nodeId = -1;
+		argValues[1] = Int64GetDatum(nodeId);
+
+		spiStatus = SPI_execute_with_args(insertQuery, argCount,
+										  argTypes, argValues, argNulls,
+										  false, 0);
+	}
 
 	if (spiStatus == SPI_OK_INSERT_RETURNING && SPI_processed > 0)
 	{
@@ -1491,7 +1507,7 @@ AddAutoFailoverNode(char *formationId,
 		elog(ERROR, "could not insert into " AUTO_FAILOVER_NODE_TABLE);
 	}
 
-	/* when a desired_node_id has been given, maintain the nodeid sequence */
+	/* when a desired_node_id has been used, maintain the nodeid sequence */
 	if (nodeId != -1)
 	{
 		const char *setValQuery =
