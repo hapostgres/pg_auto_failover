@@ -38,7 +38,9 @@ step test_001_init_primary {
     exec node1  sh -c 'if pg_ctl status > /dev/null; then pg_ctl reload; fi'
     exec node1  sh -c 'PG_REGRESS_SOCK_DIR=/tmp/socks/node1 nohup pg_autoctl run > /tmp/run.log 2>&1 &'
     wait until node1 state is single  timeout 90s
-    exec node1  sh -c 'test -S /tmp/socks/node1/.s.PGSQL.5432'
+    # the monitor already reports "single" from the create step, so wait for
+    # "pg_autoctl run" to have Postgres listening on the socket
+    exec node1  sh -c 'for i in $(seq 60); do test -S /tmp/socks/node1/.s.PGSQL.5432 && exit 0; sleep 1; done; exit 1'
 }
 
 step test_002_create_t1 {
