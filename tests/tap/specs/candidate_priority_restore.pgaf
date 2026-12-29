@@ -1,0 +1,38 @@
+# perform_failover() lowers the primary's candidate priority so that it loses
+# the election, and the priority must be restored once a candidate is selected,
+# including when the old primary did not take part in the election. Here the
+# primary is partitioned away just before the failover, so it never reports.
+
+cluster {
+    monitor
+    formation {
+        node1
+        node2
+        node3
+    }
+}
+
+setup {
+    wait until primary, secondary  timeout 120s
+    wait until node3 state is secondary  timeout 60s
+    promote node1
+}
+
+teardown {
+    compose down
+}
+
+step test_001_failover_without_old_primary {
+    exec node3  pg_autoctl set node candidate-priority 0
+    wait until node1 state is primary  timeout 60s
+    network disconnect node1
+    sql monitor { SELECT pgautofailover.perform_failover('default', 0); }
+    wait until node2 state is primary
+        and node3 state is secondary
+        timeout 180s
+    sql monitor {
+        SELECT 'node1 priority: ' || candidatepriority
+          FROM pgautofailover.node WHERE nodename = 'node1';
+    }
+    expect { node1 priority: 50 }
+}
