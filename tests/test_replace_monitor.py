@@ -69,6 +69,7 @@ def test_006c_write_to_primary():
 
 
 def test_007_read_from_secondary():
+    node2.wait_until_replayed(node1)
     results = node2.run_sql_query("SELECT * FROM t1 ORDER BY a")
     assert results == [(1,), (2,), (3,)]
 

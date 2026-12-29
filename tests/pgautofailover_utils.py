@@ -479,11 +479,19 @@ class PGNode(QueryRunner):
         query = "select coalesce(pg_last_wal_replay_lsn() >= %s, false)"
         deadline = dt.datetime.now() + dt.timedelta(seconds=timeout)
 
-        while self.run_sql_query(query, lsn) != [(True,)]:
+        while True:
+            error = None
+            try:
+                if self.run_sql_query(query, lsn) == [(True,)]:
+                    return
+            except psycopg2.OperationalError as e:
+                # Postgres may be restarting on the standby, try again
+                error = e
+
             if dt.datetime.now() >= deadline:
                 raise Exception(
                     "%s did not replay up to %s" % (self.datadir, lsn)
-                )
+                ) from error
             time.sleep(0.1)
 
     def citus_run_ddl_after_sync(self, query, timeout=60):
