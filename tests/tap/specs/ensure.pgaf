@@ -2,8 +2,9 @@
 # Postgres after an unexpected stop, survives a demoted transition, and
 # correctly orchestrates a failover when Postgres is broken on the primary.
 #
-# node2 is declared create and launch deferred so it starts in single mode for test_001,
-# matching the Python test order (node2 is not created until test_003).
+# Python creates each node, stops its Postgres, and only then runs pg_autoctl.
+# node1 is "launch deferred" (created, not yet running) and node2 is "create
+# and launch deferred" so that the steps can do the same.
 #
 # Ported from tests/test_ensure.py
 # Predecessor: tests/test_ensure.py
@@ -11,22 +12,26 @@
 cluster {
     monitor
     formation {
-        node1
+        node1 launch deferred
         node2 create and launch deferred
     }
 }
 
 setup {
-    wait until node1 state is single  timeout 60s
-    exec node1  pg_autoctl inspect pgsetup wait
+    exec monitor  pg_autoctl inspect pgsetup wait
+    exec node1  sh -c 'for i in $(seq 90); do test -f $PGDATA/PG_VERSION && pg_autoctl config get pg_autoctl.monitor > /dev/null 2>&1 && exit 0; sleep 1; done; exit 1'
+    sleep 3s
 }
 
 teardown {
     compose down
 }
 
+# Postgres is down when pg_autoctl starts
 step test_001_init_primary {
-    stop postgres node1
+    exec node1  sh -c 'if pg_ctl status > /dev/null; then pg_ctl --wait --mode fast stop; fi'
+    exec-fails node1  pg_ctl status
+    exec node1  pg_autoctl node start
     wait until node1 state is single  timeout 90s
     exec node1  pg_autoctl inspect pgsetup wait
 }
@@ -37,6 +42,9 @@ step test_002_create_t1 {
 }
 
 step test_003_init_secondary {
+    exec node2  pg_autoctl create postgres --hostname node2 --name node2 --auth trust --ssl-self-signed --pg-hba-lan --monitor postgresql://autoctl_node@monitor/pg_auto_failover
+    exec node2  sh -c 'if pg_ctl status > /dev/null; then pg_ctl --wait --mode fast stop; fi'
+    exec-fails node2  pg_ctl status
     exec node2  pg_autoctl node start
     wait until node2 state is secondary
         and node1 state is primary
@@ -69,11 +77,10 @@ step test_004_demoted {
     # Wait for a fresh stable primary before triggering the failover, otherwise
     # the stop below fires while node1 is in wait_primary and no failover occurs.
     wait until node1 state is primary  timeout 60s
-    # Stop postgres first while pg_autoctl is still running: pg_autoctl detects
-    # the outage and reports it to the monitor, which starts the failover FSM.
-    # (Python: node1.stop_postgres() then node1.stop_pg_autoctl())
-    stop postgres node1
-    compose stop node1
+    # Postgres dies under the keeper, then the whole node goes away (SIGKILL),
+    # so that no graceful maintenance handoff can happen.
+    exec node1  pg_ctl --wait --mode fast stop
+    compose kill node1
     # Wait for node2 to reach wait_primary — the failover's point of no return.
     # node2 cannot reach 'primary' while node1 is stopped (it needs a sync
     # standby), so we must not wait for 'primary' here.  Once node2 is in
@@ -81,16 +88,15 @@ step test_004_demoted {
     # node1 restarts it will come back as secondary, and node2 will then
     # transition from wait_primary → primary.
     wait until node2 state is wait_primary  timeout 180s
-    # Bring node1 back: pg_autoctl starts, connects to monitor, gets assigned
-    # 'demoted', executes the demoted transition, then moves to secondary.
-    # The Python test explicitly asserts the 'demoted' state, but 'demoted' is
-    # a sub-second transient: node1's pg_autoctl may report 'catchingup' before
-    # the convergence NOTIFY (demoted ➜ demoted) is ever emitted on the LISTEN
-    # channel.  Skip it and assert the stable end state instead.
+    # Bring node1 back: it is assigned 'demoted' and then moves to secondary.
+    # 'demoted' is too short-lived to wait for, so check the monitor's event
+    # log for it.
     compose start node1
     wait until node2 state is primary
         and node1 state is secondary
         timeout 300s
+    sql monitor { SELECT '[' || (count(*) > 0)::text || ']' FROM pgautofailover.event WHERE nodename = 'node1' AND reportedstate = 'demoted'; }
+    expect { [true] }
 }
 
 step test_005_inject_error_in_node2 {

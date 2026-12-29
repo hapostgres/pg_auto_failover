@@ -8,29 +8,43 @@
 
 cluster {
     monitor
-    formation non-ha secondary false {
-        coordinator1a coordinator
+    ssl off
+    formation non-ha {
+        coordinator1a coordinator create and launch deferred
         coordinator1b coordinator create and launch deferred
-        worker1a worker group 1
+        worker1a worker group 1 create and launch deferred
         worker1b worker group 1 create and launch deferred
-        worker2a worker group 2
+        worker2a worker group 2 create and launch deferred
         worker2b worker group 2 create and launch deferred
     }
 }
 
+# No node is started yet: test_001 re-creates the formation with the CLI first.
 setup {
-    wait until coordinator1a state is single  timeout 120s
-    wait until worker1a state is single  timeout 120s
-    wait until worker2a state is single  timeout 120s
-    sleep 5s
+    exec monitor  sh -c 'for i in $(seq 1 60); do n=$(psql -d pg_auto_failover -tAc "SELECT count(*) FROM pgautofailover.formation WHERE formationid = \$\$non-ha\$\$" 2>/dev/null); [ "$n" = "1" ] && exit 0; sleep 1; done; exit 1'
 }
 
 teardown {
     compose down
 }
 
-step test_001_disable_secondary_on_formation {
-    exec monitor  pg_autoctl disable secondary --formation non-ha
+step test_001_create_formation {
+    exec monitor  pg_autoctl drop formation --formation non-ha
+    exec monitor  pg_autoctl create formation --formation non-ha --kind citus --disable-secondary
+    sql monitor {
+        SELECT kind || ' secondary=' || opt_secondary
+          FROM pgautofailover.formation WHERE formationid = 'non-ha';
+    }
+    expect { citus secondary=false }
+}
+
+step test_002_init_primaries {
+    exec coordinator1a  pg_autoctl node start /etc/pgaf/node.ini
+    wait until coordinator1a state is single  timeout 120s
+    exec worker1a  pg_autoctl node start /etc/pgaf/node.ini
+    wait until worker1a state is single  timeout 120s
+    exec worker2a  pg_autoctl node start /etc/pgaf/node.ini
+    wait until worker2a state is single  timeout 120s
 }
 
 step test_002_wait_metadata_sync {
@@ -38,6 +52,8 @@ step test_002_wait_metadata_sync {
 }
 
 step test_003_create_distributed_table {
+    # a worker can reach "single" before its Postgres accepts connections
+    exec coordinator1a  sh -c 'for i in $(seq 1 30); do pg_isready -q -h worker1a && pg_isready -q -h worker2a && exit 0; sleep 2; done; exit 1'
     sql coordinator1a { CREATE TABLE t1 (a int); }
     sql coordinator1a { SELECT create_distributed_table('t1', 'a'); }
     sql coordinator1a { INSERT INTO t1 VALUES (1), (2); }
@@ -60,45 +76,35 @@ step test_006_fail_when_disabling_with_secondaries {
     exec-fails monitor  pg_autoctl disable secondary --formation non-ha
 }
 
-step test_007_failover_coordinator {
-    network disconnect coordinator1a
+step test_007b_drop_table {
+    exec coordinator1a  sh -c 'for i in $(seq 1 30); do n=$(psql -U docker -d demo -tAc "SELECT count(*) FROM pg_dist_node WHERE metadatasynced = false AND isactive = true"); [ "$n" = "0" ] && exit 0; sleep 2; done; exit 1'
+    sql coordinator1a {
+        CREATE OR REPLACE FUNCTION public.wait_until_metadata_sync(timeout
+        INTEGER DEFAULT 15000) RETURNS void LANGUAGE C STRICT AS 'citus';
+    }
+    sql coordinator1a { SELECT public.wait_until_metadata_sync(); }
+    sql coordinator1a { DROP TABLE t1; }
+}
+
+# the primaries crash, stay dead, and are dropped
+step test_008_shutdown_primaries {
+    compose kill coordinator1a
     wait until coordinator1b state is wait_primary  timeout 90s
-    network connect coordinator1a
-    wait until coordinator1b state is primary
-        and coordinator1a state is secondary
-        timeout 180s
-}
-
-step test_007b_failover_worker1 {
-    network disconnect worker1a
+    compose kill worker1a
     wait until worker1b state is wait_primary  timeout 90s
-    network connect worker1a
-    wait until worker1b state is primary
-        and worker1a state is secondary
-        timeout 180s
-}
-
-step test_007c_failover_worker2 {
-    network disconnect worker2a
+    compose kill worker2a
     wait until worker2b state is wait_primary  timeout 90s
-    network connect worker2a
-    wait until worker2b state is primary
-        and worker2a state is secondary
-        timeout 180s
 }
 
-step test_008_remove_old_primaries {
-    exec monitor  pg_autoctl drop node --name coordinator1a --formation non-ha
-    exec monitor  pg_autoctl drop node --name worker1a --formation non-ha
-    exec monitor  pg_autoctl drop node --name worker2a --formation non-ha
-    compose stop coordinator1a
-    compose stop worker1a
-    compose stop worker2a
-    wait until coordinator1b state is single  timeout 60s
-    wait until worker1b state is single  timeout 60s
-    wait until worker2b state is single  timeout 60s
+step test_009_remove_failed_nodes {
+    run coordinator1a  pg_autoctl drop node
+    run worker1a  pg_autoctl drop node
+    run worker2a  pg_autoctl drop node
+    wait until coordinator1b state is single  timeout 90s
+    wait until worker1b state is single  timeout 90s
+    wait until worker2b state is single  timeout 90s
 }
 
-step test_009_disable_secondaries {
+step test_010_disable_secondaries {
     exec monitor  pg_autoctl disable secondary --formation non-ha
 }

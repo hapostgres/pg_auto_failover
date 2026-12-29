@@ -13,22 +13,90 @@ cluster {
     ssl off
     formation {
         node1
-        node2
-        node3 replication-quorum false
-        node4
+        node2 create and launch deferred
+        node node3 {
+            replication-quorum false
+            create and launch deferred
+        }
+        node4 create and launch deferred
     }
 }
 
 setup {
-    wait until primary, secondary  timeout 120s
-    wait until node3 state is secondary
-        and node4 state is secondary
-        timeout 60s
-    promote node1
+    wait until node1 state is single  timeout 120s
 }
 
 teardown {
     compose down
+}
+
+#
+# test_000: a monitor can be created in a pre-existing empty directory
+#
+
+step test_000_monitor_in_existing_empty_directory {
+    exec monitor  sh -c 'mkdir -p /tmp/emptydir/monitor && pg_autoctl create monitor --pgdata /tmp/emptydir/monitor --pgport 5999 --hostname monitor --auth trust --no-ssl'
+    exec monitor  test -f /tmp/emptydir/monitor/PG_VERSION
+}
+
+# Nodes are added one at a time, so that node ids follow node names.
+
+step test_002_add_standby {
+    exec node2  pg_autoctl node start /etc/pgaf/node.ini
+    wait until node2 state is secondary
+        and node1 state is primary
+        timeout 120s
+    sleep 5s
+    sql node1 {
+        SELECT '[' || coalesce(string_agg(substr(slot_name, 24), ','
+                               ORDER BY slot_name), '') || ']'
+          FROM pg_replication_slots
+         WHERE slot_name ~ '^pgautofailover_standby_'
+           AND slot_type = 'physical';
+    }
+    expect { [2] }
+    sql node2 {
+        SELECT '[' || coalesce(string_agg(substr(slot_name, 24), ','
+                               ORDER BY slot_name), '') || ']'
+          FROM pg_replication_slots
+         WHERE slot_name ~ '^pgautofailover_standby_'
+           AND slot_type = 'physical';
+    }
+    expect { [1] }
+}
+
+step test_003_add_async_standby {
+    exec node3  pg_autoctl node start /etc/pgaf/node.ini
+    wait until node3 state is secondary
+        and node2 state is secondary
+        and node1 state is primary
+        timeout 120s
+    sleep 5s
+    sql node1 {
+        SELECT '[' || coalesce(string_agg(substr(slot_name, 24), ','
+                               ORDER BY slot_name), '') || ']'
+          FROM pg_replication_slots
+         WHERE slot_name ~ '^pgautofailover_standby_'
+           AND slot_type = 'physical';
+    }
+    expect { [2,3] }
+    sql node2 {
+        SELECT '[' || coalesce(string_agg(substr(slot_name, 24), ','
+                               ORDER BY slot_name), '') || ']'
+          FROM pg_replication_slots
+         WHERE slot_name ~ '^pgautofailover_standby_'
+           AND slot_type = 'physical';
+    }
+    expect { [1,3] }
+    sql node3 {
+        SELECT '[' || coalesce(string_agg(substr(slot_name, 24), ','
+                               ORDER BY slot_name), '') || ']'
+          FROM pg_replication_slots
+         WHERE slot_name ~ '^pgautofailover_standby_'
+           AND slot_type = 'physical';
+    }
+    expect { [1,2] }
+    exec node1  sh -c 'test "$(pg_autoctl get formation number-sync-standbys)" = 0'
 }
 
 #
@@ -37,6 +105,7 @@ teardown {
 
 step test_004_set_async {
     exec node1  pg_autoctl set formation number-sync-standbys 0
+    exec node1  sh -c 'test "$(pg_autoctl get formation number-sync-standbys)" = 0'
     wait until node1 state is primary  timeout 60s
     exec node1  pg_autoctl set node replication-quorum false
     exec node2  pg_autoctl set node replication-quorum false
@@ -87,37 +156,72 @@ step test_008_set_sync_async {
     wait until node2 state is primary  timeout 60s
 }
 
+# node4 joins now: with two standbys in the replication quorum the monitor
+# increments number_sync_standbys to 1 on its own.
 step test_009_add_sync_standby {
-    exec node2  pg_autoctl set formation number-sync-standbys 1
+    exec node4  pg_autoctl node start /etc/pgaf/node.ini
     wait until node1 state is secondary
         and node2 state is primary
         and node3 state is secondary
         and node4 state is secondary
-        timeout 60s
+        timeout 120s
+    sleep 5s
+    sql node1 {
+        SELECT '[' || coalesce(string_agg(substr(slot_name, 24), ','
+                               ORDER BY slot_name), '') || ']'
+          FROM pg_replication_slots
+         WHERE slot_name ~ '^pgautofailover_standby_'
+           AND slot_type = 'physical';
+    }
+    expect { [2,3,4] }
+    sql node2 {
+        SELECT '[' || coalesce(string_agg(substr(slot_name, 24), ','
+                               ORDER BY slot_name), '') || ']'
+          FROM pg_replication_slots
+         WHERE slot_name ~ '^pgautofailover_standby_'
+           AND slot_type = 'physical';
+    }
+    expect { [1,3,4] }
+    sql node3 {
+        SELECT '[' || coalesce(string_agg(substr(slot_name, 24), ','
+                               ORDER BY slot_name), '') || ']'
+          FROM pg_replication_slots
+         WHERE slot_name ~ '^pgautofailover_standby_'
+           AND slot_type = 'physical';
+    }
+    expect { [1,2,4] }
+    sql node4 {
+        SELECT '[' || coalesce(string_agg(substr(slot_name, 24), ','
+                               ORDER BY slot_name), '') || ']'
+          FROM pg_replication_slots
+         WHERE slot_name ~ '^pgautofailover_standby_'
+           AND slot_type = 'physical';
+    }
+    expect { [1,2,3] }
+    exec node2  sh -c 'test "$(pg_autoctl get formation number-sync-standbys)" = 1'
+    wait until node2 state is primary  timeout 60s
 }
 
 #
-# test_010: promote node1 via monitor SQL, with node4 pre-disconnected.
+# test_010-011: node4 drops off the network at report_lsn, mid-election
 #
-# The perform_promotion SQL is non-blocking; the LSN election completes in
-# under a second on fast runners, so catching node4 AT report_lsn via polling
-# is unreliable.  Instead, disconnect node4 before the election starts — the
-# monitor runs the election without node4, which exercises the same code path
-# (a candidate missing from the election) reliably and without a race window.
+# The election completes in under a second when every node answers, so node4
+# could not be caught at report_lsn reliably.  node3 is cut off first: the
+# monitor then waits for its report, which holds the election open until node4
+# is disconnected and node3 reconnected.
 #
 
 step test_010_promote_node1 {
-    network disconnect node4
+    network disconnect node3
     sql monitor {
         SELECT pgautofailover.perform_promotion('default', 'node1');
     }
 }
 
-#
-# test_011: verify the election completed with node4 offline
-#
-
 step test_011_ifdown_node4_at_reportlsn {
+    wait until node4 state is report_lsn  timeout 60s
+    network disconnect node4
+    network connect node3
     wait until node3 state is secondary  timeout 180s
 }
 
@@ -145,19 +249,29 @@ step test_013_drop_node4 {
         and node2 state is secondary
         and node3 state is secondary
         timeout 90s
+    exec node1  sh -c 'test "$(pg_autoctl get formation number-sync-standbys)" = 0'
 }
 
+# compose kill (SIGKILL of the whole container) is the hard crash that the
+# Python predecessor's fail() simulates.
+
 step test_014_001_fail_node1 {
-    # With 3+ nodes in the group, the candidate election goes through
-    # ProceedGroupStateForMSFailover()'s report_lsn-based path (not
-    # stop_replication, which is only used by the direct 2-node promotion) --
-    # assert only the stable end state, not an intermediate one.
-    compose stop node1
+    exec monitor  psql -d pg_auto_failover -qc "CREATE TABLE IF NOT EXISTS public.mark(id bigint); GRANT SELECT ON public.mark TO public; TRUNCATE public.mark; INSERT INTO public.mark SELECT coalesce(max(eventid), 0) FROM pgautofailover.event"
+    compose kill node1
     wait until node2 state is wait_primary
         and node3 state is secondary
-        timeout 120s
+        timeout 180s
+    sql monitor {
+        SELECT 'node2 stop_replication: ' || CASE WHEN count(*) > 0 THEN 'seen' ELSE 'never' END
+          FROM pgautofailover.event, public.mark
+         WHERE eventid > mark.id
+           AND nodename = 'node2' AND goalstate = 'stop_replication';
+    }
+    expect { node2 stop_replication: seen }
     sql node2 { SHOW synchronous_standby_names; }
     expect {  }
+    exec node2  pg_autoctl show standby-names
+    expect { '' }
 }
 
 step test_014_001b_write_and_checkpoint {
@@ -167,13 +281,34 @@ step test_014_001b_write_and_checkpoint {
 }
 
 step test_014_002_stop_new_primary_node2 {
-    compose stop node2
+    compose kill node2
     wait until node3 state is report_lsn  timeout 90s
 }
 
+# node1 missed the writes made on node2, so it must fetch them from node3
+# (fast_forward) before it can be promoted.
 step test_014_003_restart_node1 {
+    exec monitor  psql -d pg_auto_failover -qc "CREATE TABLE IF NOT EXISTS public.mark(id bigint); GRANT SELECT ON public.mark TO public; TRUNCATE public.mark; INSERT INTO public.mark SELECT coalesce(max(eventid), 0) FROM pgautofailover.event"
     compose start node1
-    wait until node1 state is wait_primary  timeout 180s
+    wait until node1 state is wait_primary
+        and node3 state is secondary
+        timeout 180s
+    sql monitor {
+        SELECT 'node1 fast_forward: ' || CASE WHEN count(*) > 0 THEN 'seen' ELSE 'never' END
+          FROM pgautofailover.event, public.mark
+         WHERE eventid > mark.id
+           AND nodename = 'node1' AND goalstate = 'fast_forward';
+    }
+    expect { node1 fast_forward: seen }
+    sql monitor {
+        SELECT 'node1 stop_replication: ' || CASE WHEN count(*) > 0 THEN 'seen' ELSE 'never' END
+          FROM pgautofailover.event, public.mark
+         WHERE eventid > mark.id
+           AND nodename = 'node1' AND goalstate = 'stop_replication';
+    }
+    expect { node1 stop_replication: seen }
+    sql node1 { SELECT count(*) FROM t1 WHERE a = 100; }
+    expect { 1 }
 }
 
 step test_014_004_restart_node2 {
@@ -185,8 +320,14 @@ step test_014_004_restart_node2 {
 }
 
 step test_015_001_fail_primary_node1 {
-    compose stop node1
-    wait until node2 state is wait_primary  timeout 120s
+    compose kill node1
+    wait until node2 state is wait_primary
+        and node3 state is secondary
+        timeout 180s
+    sql node2 { SHOW synchronous_standby_names; }
+    expect {  }
+    exec node2  pg_autoctl show standby-names
+    expect { '' }
 }
 
 step test_015_001b_write_and_checkpoint {
@@ -196,15 +337,19 @@ step test_015_001b_write_and_checkpoint {
 }
 
 step test_015_002_fail_new_primary_node2 {
-    compose stop node2
+    compose kill node2
     wait until node3 state is report_lsn  timeout 90s
 }
 
+# node3 is not a candidate, so node2 comes back as wait_primary and stays there
 step test_015_003_restart_node2 {
     compose start node2
     wait until node2 state is wait_primary
         and node3 state is secondary
         timeout 120s
+    assert node2 stays wait_primary while {
+        sleep 5s
+    }
 }
 
 step test_015_004_restart_node1 {
@@ -212,48 +357,51 @@ step test_015_004_restart_node1 {
     wait until node3 state is secondary
         and node2 state is primary
         and node1 state is secondary
-        timeout 120s
+        timeout 180s
 }
 
 step test_016_001_fail_node3 {
-    network disconnect node3
+    compose kill node3
     wait until node3 assigned-state = catchingup  timeout 90s
 }
 
 step test_016_002_fail_node1 {
-    network disconnect node1
+    compose kill node1
     wait until node2 state is wait_primary  timeout 90s
 }
 
 step test_016_003_restart_node3 {
-    network connect node3
-    wait until node3 assigned-state = secondary  timeout 90s
-    sleep 5s
+    compose start node3
+    wait until node3 assigned-state = secondary  timeout 120s
+    wait until node2 state is wait_primary  timeout 60s
+    assert node2 stays wait_primary while {
+        sleep 5s
+    }
 }
 
 step test_016_004_restart_node1 {
-    network connect node1
+    compose start node1
     wait until node3 state is secondary
         and node2 state is primary
         and node1 state is secondary
-        timeout 120s
+        timeout 180s
 }
 
 step test_017_001_fail_node1 {
-    network disconnect node1
+    compose kill node1
     wait until node2 state is wait_primary  timeout 90s
 }
 
 step test_017_002_fail_node3 {
-    network disconnect node3
+    compose kill node3
     wait until node3 assigned-state = catchingup  timeout 90s
 }
 
 step test_017_003_restart_nodes {
-    network connect node3
-    network connect node1
+    compose start node3
+    compose start node1
     wait until node3 state is secondary
         and node2 state is primary
         and node1 state is secondary
-        timeout 90s
+        timeout 180s
 }

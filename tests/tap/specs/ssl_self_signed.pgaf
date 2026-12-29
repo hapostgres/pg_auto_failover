@@ -26,9 +26,7 @@ teardown {
 
 step test_000_create_monitor {
     exec monitor  pg_autoctl inspect pgsetup wait
-    sql monitor { SHOW ssl; }
-    expect { on }
-    exec monitor  pg_autoctl config get ssl.sslmode
+    exec monitor  sh /etc/pgaf/specs/check_ssl.sh monitor on require /var/lib/postgres/pgaf/server.key /var/lib/postgres/pgaf/server.crt
 }
 
 #
@@ -37,9 +35,7 @@ step test_000_create_monitor {
 
 step test_001_init_primary {
     wait until node1 state is single  timeout 60s
-    sql node1 { SHOW ssl; }
-    expect { on }
-    exec node1  pg_autoctl config get ssl.sslmode
+    exec node1  env SKIP_MONITOR_URI=1 sh /etc/pgaf/specs/check_ssl.sh primary on require /var/lib/postgres/pgaf/server.key /var/lib/postgres/pgaf/server.crt
 }
 
 #
@@ -59,9 +55,7 @@ step test_003_init_secondary {
     wait until node2 state is secondary
         and node1 state is primary
         timeout 90s
-    sql node2 { SHOW ssl; }
-    expect { on }
-    exec node2  pg_autoctl config get ssl.sslmode
+    exec node2  env SKIP_MONITOR_URI=1 sh /etc/pgaf/specs/check_ssl.sh standby on require /var/lib/postgres/pgaf/server.key /var/lib/postgres/pgaf/server.crt
 }
 
 #

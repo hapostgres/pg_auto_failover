@@ -2,3 +2,4 @@
 enable_ssl
 ssl_self_signed
 ssl_cert
+ssl_cert_skip_hba

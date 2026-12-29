@@ -1,16 +1,17 @@
-# Test enabling SSL on a running cluster: nodes start without SSL and SSL is
-# enabled live with --ssl-self-signed.  After enabling, replication must still
-# work and reads from the secondary must return correct data.
+# Test enabling SSL on a running cluster: nodes start without SSL, SSL is
+# enabled live with --ssl-self-signed, then upgraded to verify-ca with
+# CA-signed certificates, and finally the primary is switched back to require
+# with a server key and certificate and a reload.
 #
-# CA-signed certificate tests (verify-ca / verify-full) are covered separately
-# in ssl_cert.pgaf, which starts the cluster with SSL already configured.
+# "ssl off-with-certs" creates the nodes with --no-ssl and mounts a root CA, a
+# client certificate and per-node server certificates in each container.
 #
 # Ported from tests/test_enable_ssl.py
 # Predecessor: tests/test_enable_ssl.py
 
 cluster {
     monitor
-    ssl off
+    ssl off-with-certs
     formation {
         node1
         node2
@@ -29,10 +30,16 @@ teardown {
 step test_001_init_primary {
     sql monitor { SHOW ssl; }
     expect { off }
+    exec monitor  pg_autoctl config get ssl.sslmode
+    expect { prefer }
     sql node1 { SHOW ssl; }
     expect { off }
+    exec node1  pg_autoctl config get ssl.sslmode
+    expect { prefer }
     sql node2 { SHOW ssl; }
     expect { off }
+    exec node2  pg_autoctl config get ssl.sslmode
+    expect { prefer }
 }
 
 step test_002_create_t1 {
@@ -47,16 +54,16 @@ step test_004_maintenance {
 
 step test_005_enable_ssl_monitor {
     exec monitor  pg_autoctl enable ssl --ssl-self-signed --ssl-mode require
+    sleep 2s
     exec monitor  pg_autoctl inspect pgsetup wait --timeout 60
-    sql monitor { SHOW ssl; }
-    expect { on }
+    exec monitor  sh /etc/pgaf/specs/check_ssl.sh monitor on require /var/lib/postgres/pgaf/server.key /var/lib/postgres/pgaf/server.crt
 }
 
 step test_006_enable_ssl_primary {
     exec node1  pg_autoctl enable ssl --ssl-self-signed --ssl-mode require
+    sleep 5s
     exec node1  pg_autoctl inspect pgsetup wait --timeout 60
-    sql node1 { SHOW ssl; }
-    expect { on }
+    exec node1  sh /etc/pgaf/specs/check_ssl.sh primary on require /var/lib/postgres/pgaf/server.key /var/lib/postgres/pgaf/server.crt
 }
 
 step test_007_enable_ssl_secondary {
@@ -76,12 +83,65 @@ step test_008_disable_maintenance {
     # 90s: wait for Postgres to be fully ready with SSL after the maintenance
     # state transition on shared CI runners
     exec node2  pg_autoctl inspect pgsetup wait --timeout 90
+    exec node2  sh /etc/pgaf/specs/check_ssl.sh standby on require /var/lib/postgres/pgaf/server.key /var/lib/postgres/pgaf/server.crt
 }
 
-step test_009_read_from_secondary {
-    exec node2  pg_autoctl inspect pgsetup wait
-    sql node2 { SHOW ssl; }
-    expect { on }
+step test_008b_read_from_secondary {
     sql node2 { SELECT * FROM t1 ORDER BY a; }
     expect { { 1 } { 2 } }
+}
+
+#
+# Upgrade to verify-ca, with certificates signed by the cluster root CA.
+#
+
+step test_009_enable_maintenance {
+    exec node2  pg_autoctl enable maintenance
+    wait until node2 state is maintenance  timeout 60s
+}
+
+step test_010_enable_ssl_verify_ca_monitor {
+    # deploy the CA-signed certificates everywhere first
+    exec monitor  sh /etc/pgaf/specs/install_certs.sh
+    exec node1  sh /etc/pgaf/specs/install_certs.sh
+    exec node2  sh /etc/pgaf/specs/install_certs.sh
+    exec monitor  pg_autoctl enable ssl --ssl-ca-file /var/lib/postgres/.postgresql/root.crt --server-key /var/lib/postgres/server.key --server-cert /var/lib/postgres/server.crt --ssl-mode verify-ca
+    sleep 5s
+    exec monitor  pg_autoctl inspect pgsetup wait --timeout 60
+    exec monitor  sh /etc/pgaf/specs/check_ssl.sh monitor on verify-ca /var/lib/postgres/server.key /var/lib/postgres/server.crt /var/lib/postgres/.postgresql/root.crt
+}
+
+step test_011_enable_ssl_verify_ca_primary {
+    exec node1  pg_autoctl enable ssl --ssl-ca-file /var/lib/postgres/.postgresql/root.crt --server-key /var/lib/postgres/server.key --server-cert /var/lib/postgres/server.crt --ssl-mode verify-ca
+    sleep 5s
+    exec node1  pg_autoctl inspect pgsetup wait --timeout 60
+    exec node1  sh /etc/pgaf/specs/check_ssl.sh primary on verify-ca /var/lib/postgres/server.key /var/lib/postgres/server.crt /var/lib/postgres/.postgresql/root.crt
+}
+
+step test_012_enable_ssl_verify_ca_secondary {
+    exec node2  pg_autoctl enable ssl --ssl-ca-file /var/lib/postgres/.postgresql/root.crt --server-key /var/lib/postgres/server.key --server-cert /var/lib/postgres/server.crt --ssl-mode verify-ca
+    compose stop node2
+    compose start node2
+}
+
+step test_013_disable_maintenance {
+    exec node2  pg_autoctl disable maintenance
+    wait until node2 state is secondary
+        and node1 state is primary
+        timeout 90s
+    exec node2  pg_autoctl inspect pgsetup wait --timeout 90
+    exec node2  sh /etc/pgaf/specs/check_ssl.sh standby on verify-ca /var/lib/postgres/server.key /var/lib/postgres/server.crt /var/lib/postgres/.postgresql/root.crt
+    sql node2 { SELECT * FROM t1 ORDER BY a; }
+    expect { { 1 } { 2 } }
+}
+
+step test_014_enable_ssl_require_primary {
+    exec node1  pg_autoctl enable ssl --server-key /var/lib/postgres/server.key --server-cert /var/lib/postgres/server.crt --ssl-mode require
+    exec node1  pg_autoctl reload
+    sleep 6s
+    exec node1  pg_autoctl inspect pgsetup wait --timeout 60
+    exec node1  sh /etc/pgaf/specs/check_ssl.sh primary on require /var/lib/postgres/server.key /var/lib/postgres/server.crt
+    wait until node1 state is primary
+        and node2 state is secondary
+        timeout 90s
 }

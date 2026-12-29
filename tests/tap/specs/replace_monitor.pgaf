@@ -34,7 +34,11 @@ step read_from_secondary {
 }
 
 step drop_old_monitor {
-    exec monitor  pg_autoctl stop
+    # pg_autoctl is the monitor container's PID 1: stop it, then drop the
+    # monitor from a one-off container on the same volume
+    compose stop monitor
+    run monitor  pg_autoctl drop monitor --destroy
+    run monitor  test ! -e /var/lib/postgres/pgaf/PG_VERSION
 }
 
 step disable_monitor_on_nodes {

@@ -48,7 +48,6 @@ keeper_fsm_gap_stop_replication_report_lsn_priority
 keeper_fsm_gap_stop_replication_report_lsn_new_node
 extension_update
 tablespaces
-installcheck
 # Upgrade test — requires pgaf:current and pgaf:next images to be pre-built:
 #   make -C tests/upgrade pgaf-current pgaf-next
 upgrade

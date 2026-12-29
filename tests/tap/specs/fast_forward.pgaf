@@ -94,7 +94,10 @@ step test_002_verify_stuck {
 #
 
 step test_003_allow_data_loss_failover {
-    exec monitor  pg_autoctl perform failover --allow-data-loss --formation default
+    # The command waits for a node to report "primary", which cannot happen
+    # while both other nodes are down (node2 stops at wait_primary), so it
+    # always times out: ignore its status and check the state instead.
+    exec monitor  bash -c 'pg_autoctl perform failover --allow-data-loss --formation default --wait 5 || true'
     wait until node2 state is wait_primary  timeout 120s
 }
 

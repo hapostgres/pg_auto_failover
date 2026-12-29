@@ -22,6 +22,8 @@ teardown {
 
 step test_001_init_primary {
     exec node1  pg_autoctl set node metadata --name "node a"
+    sql monitor { SELECT '[' || nodename || ']' FROM pgautofailover.node; }
+    expect { [node a] }
     exec node1  pg_autoctl show state
 
     # "config set pg_autoctl.name/hostname" pushes the change to the monitor
@@ -29,6 +31,8 @@ step test_001_init_primary {
     # nothing left to settle here -- no sleep needed before the next step
     # queries the monitor for this node's identity.
     exec node1  pg_autoctl config set pg_autoctl.name a
+    sql monitor { SELECT '[' || nodename || ']' FROM pgautofailover.node; }
+    expect { [a] }
     exec node1  pg_autoctl show settings
 }
 
@@ -39,6 +43,15 @@ step test_002_config_set_monitor {
     exec-fails monitor  pg_autoctl config set postgresql.pg_ctl invalid
     exec monitor  pg_autoctl config get postgresql.pg_ctl
     expect { /bin/pg_ctl }
+    exec monitor  pg_autoctl config get ssl.sslmode
+    expect { prefer }
+
+    # pg_ctl can be moved and "config set" still operates
+    exec monitor  sh -c 'pg_autoctl config get postgresql.pg_ctl > /tmp/pg_ctl.path && cp "$(cat /tmp/pg_ctl.path)" /tmp/pg_ctl'
+    exec monitor  pg_autoctl config set postgresql.pg_ctl /tmp/pg_ctl
+    exec monitor  rm /tmp/pg_ctl
+    exec monitor  sh -c 'pg_autoctl config set postgresql.pg_ctl "$(cat /tmp/pg_ctl.path)"'
+    exec monitor  sh -c 'test "$(pg_autoctl config get postgresql.pg_ctl)" = "$(cat /tmp/pg_ctl.path)"'
     exec monitor  pg_autoctl config get ssl.sslmode
     expect { prefer }
 }

@@ -6,23 +6,30 @@
 
 cluster {
     monitor
+    ssl off
     formation {
         coordinator1a coordinator
-        coordinator1b coordinator
-        worker1a worker group 1
-        worker1b worker group 1
-        worker2a worker group 2
-        worker2b worker group 2
+        coordinator1b coordinator create and launch deferred
+        worker1a worker group 1 create and launch deferred
+        worker1b worker group 1 create and launch deferred
+        worker2a worker group 2 create and launch deferred
+        worker2b worker group 2 create and launch deferred
     }
 }
 
+# Nodes are started one at a time, so that node ids are 1 to 6 in this order.
 setup {
-    wait until primary, secondary in group 0  timeout 90s
-    wait until primary, secondary in group 1  timeout 90s
-    wait until primary, secondary in group 2  timeout 90s
-    promote coordinator1a
-    promote worker1a
-    promote worker2a
+    wait until coordinator1a state is single  timeout 120s
+    exec coordinator1b  pg_autoctl node start /etc/pgaf/node.ini
+    wait until coordinator1b state is secondary  timeout 120s
+    exec worker1a  pg_autoctl node start /etc/pgaf/node.ini
+    wait until worker1a state is single  timeout 120s
+    exec worker1b  pg_autoctl node start /etc/pgaf/node.ini
+    wait until worker1b state is secondary  timeout 120s
+    exec worker2a  pg_autoctl node start /etc/pgaf/node.ini
+    wait until worker2a state is single  timeout 120s
+    exec worker2b  pg_autoctl node start /etc/pgaf/node.ini
+    wait until worker2b state is secondary  timeout 120s
 }
 
 teardown {
@@ -37,6 +44,12 @@ step test_001_init_coordinator {
     wait until coordinator1a state is primary
         and coordinator1b state is secondary
         timeout 90s
+    # like the Python test, run Citus with --no-ssl
+    exec coordinator1a  sh -c 'test -f "$PGDATA/PG_VERSION" && test ! -f "$PGDATA/server.key"'
+    sql coordinator1a {
+        SELECT nodename || ':' || nodeport FROM pg_dist_node WHERE groupid = 0;
+    }
+    expect { coordinator1a:5432 }
 }
 
 #
@@ -70,21 +83,19 @@ step test_003_create_distributed_table {
     sql coordinator1a { INSERT INTO t1 VALUES (1), (2); }
 }
 
+# compose kill is the hard crash that the Python fail() simulates.  The old
+# worker stays dead while the coordinator reads and writes.
+
 step test_004_001_fail_worker2 {
-    network disconnect worker2a
+    compose kill worker2a
+    # value 2 lives on worker group 1, which is healthy
+    sql coordinator1a { SELECT a FROM t1 WHERE a = 2; }
+    expect { { 2 } }
     wait until worker2b state is wait_primary  timeout 90s
 }
 
 step test_004_003_insert_while_wait_primary {
-    wait until worker2b state is wait_primary  timeout 90s
     sql coordinator1a { INSERT INTO t1 VALUES (3); }
-}
-
-step test_004_004_reconnect_worker2a {
-    network connect worker2a
-    wait until worker2b state is primary
-        and worker2a state is secondary
-        timeout 180s
 }
 
 step test_005_read_from_workers_via_coordinator {
@@ -92,26 +103,21 @@ step test_005_read_from_workers_via_coordinator {
     expect { { 1 } { 2 } { 3 } }
 }
 
-#
-# test_006: write more rows
-#
-
 step test_006_writes_to_coordinator_succeed {
     sql coordinator1a { INSERT INTO t1 VALUES (4); }
     sql coordinator1a { SELECT a FROM t1 ORDER BY a ASC; }
     expect { { 1 } { 2 } { 3 } { 4 } }
 }
 
-step test_007_fail_worker2b {
-    network disconnect worker2b
-    wait until worker2a state is wait_primary  timeout 90s
-}
-
-step test_007b_reconnect_worker2b {
-    network connect worker2b
-    wait until worker2a state is primary
-        and worker2b state is secondary
+step test_007_start_worker2_again {
+    compose start worker2a
+    wait until worker2b state is primary
+        and worker2a state is secondary
         timeout 180s
+    sql worker2b { SHOW synchronous_standby_names; }
+    expect { ANY 1 (pgautofailover_standby_5) }
+    exec worker2b  pg_autoctl show standby-names --group 2
+    expect { 'ANY 1 (pgautofailover_standby_5)' }
 }
 
 step test_008_read_from_workers_via_coordinator {
@@ -119,16 +125,106 @@ step test_008_read_from_workers_via_coordinator {
     expect { { 1 } { 2 } { 3 } { 4 } }
 }
 
-step test_009_perform_failover_worker2 {
+step test_009_fail_worker2b {
+    compose kill worker2b
+    wait until worker2a state is wait_primary  timeout 90s
+}
+
+step test_010_read_from_workers_via_coordinator {
+    sql coordinator1a { SELECT a FROM t1 ORDER BY a ASC; }
+    expect { { 1 } { 2 } { 3 } { 4 } }
+}
+
+step test_011_start_worker2b_again {
+    compose start worker2b
+    wait until worker2a state is primary
+        and worker2b state is secondary
+        timeout 180s
+}
+
+step test_012_perform_failover_worker2 {
     perform failover group 2
     wait until worker2b state is primary
         and worker2a state is secondary
         timeout 180s
+    sleep 5s
+    sql worker2a {
+        SELECT '[' || coalesce(string_agg(substr(slot_name, 24), ','
+                               ORDER BY slot_name), '') || ']'
+          FROM pg_replication_slots
+         WHERE slot_name ~ '^pgautofailover_standby_'
+           AND slot_type = 'physical';
+    }
+    expect { [6] }
+    sql worker2b {
+        SELECT '[' || coalesce(string_agg(substr(slot_name, 24), ','
+                               ORDER BY slot_name), '') || ']'
+          FROM pg_replication_slots
+         WHERE slot_name ~ '^pgautofailover_standby_'
+           AND slot_type = 'physical';
+    }
+    expect { [5] }
 }
 
-step test_010_perform_failover_coordinator {
+# Regression: the old primary reaches draining before the candidate leaves
+# secondary.  worker2a (the secondary) is down when the failover is forced.
+step test_013_perform_failover_worker2b_draining {
+    compose kill worker2a
+    perform failover group 2
+    wait until worker2b state is draining  timeout 120s
+    compose start worker2a
+    wait until worker2a state is primary
+        and worker2b state is secondary
+        timeout 180s
+    sleep 5s
+    sql worker2a {
+        SELECT '[' || coalesce(string_agg(substr(slot_name, 24), ','
+                               ORDER BY slot_name), '') || ']'
+          FROM pg_replication_slots
+         WHERE slot_name ~ '^pgautofailover_standby_'
+           AND slot_type = 'physical';
+    }
+    expect { [6] }
+    sql worker2b {
+        SELECT '[' || coalesce(string_agg(substr(slot_name, 24), ','
+                               ORDER BY slot_name), '') || ']'
+          FROM pg_replication_slots
+         WHERE slot_name ~ '^pgautofailover_standby_'
+           AND slot_type = 'physical';
+    }
+    expect { [5] }
+}
+
+step test_014_perform_failover_coordinator {
     perform failover
     wait until coordinator1a state is secondary
         and coordinator1b state is primary
         timeout 90s
+    sleep 5s
+    sql coordinator1a {
+        SELECT '[' || coalesce(string_agg(substr(slot_name, 24), ','
+                               ORDER BY slot_name), '') || ']'
+          FROM pg_replication_slots
+         WHERE slot_name ~ '^pgautofailover_standby_'
+           AND slot_type = 'physical';
+    }
+    expect { [2] }
+    sql coordinator1b {
+        SELECT '[' || coalesce(string_agg(substr(slot_name, 24), ','
+                               ORDER BY slot_name), '') || ']'
+          FROM pg_replication_slots
+         WHERE slot_name ~ '^pgautofailover_standby_'
+           AND slot_type = 'physical';
+    }
+    expect { [1] }
+}
+
+step test_015_drop_table {
+    exec coordinator1b  sh -c 'for i in $(seq 1 30); do n=$(psql -U docker -d demo -tAc "SELECT count(*) FROM pg_dist_node WHERE metadatasynced = false AND isactive = true"); [ "$n" = "0" ] && exit 0; sleep 2; done; exit 1'
+    sql coordinator1b {
+        CREATE OR REPLACE FUNCTION public.wait_until_metadata_sync(timeout
+        INTEGER DEFAULT 15000) RETURNS void LANGUAGE C STRICT AS 'citus';
+    }
+    sql coordinator1b { SELECT public.wait_until_metadata_sync(); }
+    sql coordinator1b { DROP TABLE t1; }
 }
