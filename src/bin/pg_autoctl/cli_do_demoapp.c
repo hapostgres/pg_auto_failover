@@ -88,7 +88,7 @@ static CommandLine do_demo_summary_command =
 				 "  --duration  Duration of the demo app, in seconds (30)\n",
 				 cli_do_demoapp_getopts, cli_demo_summary);
 
-CommandLine *do_demo_subcommands[] = {
+static CommandLine *do_demo_subcommands[] = {
 	&do_demo_run_command,
 	&do_demo_uri_command,
 	&do_demo_ping_command,

@@ -31,7 +31,7 @@
 #include "state.h"
 #include "step_socket.h"
 #include "string_utils.h"
-
+#include "cli_do_root.h"
 
 static void cli_do_fsm_init(int argc, char **argv);
 static void cli_do_fsm_state(int argc, char **argv);

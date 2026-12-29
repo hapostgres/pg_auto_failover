@@ -40,7 +40,7 @@
 
 #include "runprogram.h"
 
-char *tmux_compose_banner[] = {
+static char *tmux_compose_banner[] = {
 	"# to quit tmux: type either `Ctrl+b d` or `tmux detach`",
 	"# to test failover: docker compose exec monitor pg_autoctl perform failover",
 	NULL

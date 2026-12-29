@@ -56,7 +56,7 @@ typedef struct ColPolicy
  * the current size of the terminal window and depending on the actual data
  * size to be displayed, which is also dynamic.
  */
-ColPolicy ColumnPolicies[] = {
+static ColPolicy ColumnPolicies[] = {
 	{
 		"minimal",
 		0,
@@ -204,7 +204,7 @@ ColPolicy ColumnPolicies[] = {
 	}
 };
 
-int ColumnPoliciesCount = sizeof(ColumnPolicies) / sizeof(ColumnPolicies[0]);
+static int ColumnPoliciesCount = sizeof(ColumnPolicies) / sizeof(ColumnPolicies[0]);
 
 /*
  * Events column specifications and policies.
@@ -256,7 +256,7 @@ typedef struct EventColPolicy
  * the current size of the terminal window and depending on the actual data
  * size to be displayed, which is also dynamic.
  */
-EventColPolicy EventColumnPolicies[] = {
+static EventColPolicy EventColumnPolicies[] = {
 	{
 		"minimal",
 		0,
@@ -299,7 +299,7 @@ EventColPolicy EventColumnPolicies[] = {
 	},
 };
 
-int EventColumnPoliciesCount =
+static int EventColumnPoliciesCount =
 	sizeof(EventColumnPolicies) / sizeof(EventColumnPolicies[0]);
 
 #endif  /* WATCH_COLSPECSH */
